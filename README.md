@@ -1,7 +1,5 @@
 # 服务器监控管理平台前端
 
-基于 Vue 3 的管理平台前端，对接独立的 FastAPI 监控后端，提供实时状态、AI 分析和系统管理页面。项目基于 [v3-admin-vite](https://github.com/un-pany/v3-admin-vite) 改造。
-
 ## 功能
 
 - **工作台**：查看服务健康状态、账户信息和常用入口。
@@ -89,6 +87,4 @@ src/
 └── http/                 # HTTP 请求封装
 ```
 
-## 来源与许可
-
-本项目基于 [v3-admin-vite](https://github.com/un-pany/v3-admin-vite) 改造，原项目采用 MIT 协议。原版权声明和许可文本见 [LICENSE](./LICENSE)。第三方依赖可能使用不同许可，请在分发时分别核查。
+本项目前端基于 [v3-admin-vite](https://github.com/un-pany/v3-admin-vite) 改造，原项目版权及许可见 [LICENSE](./LICENSE)。
