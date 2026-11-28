@@ -1,6 +1,7 @@
 # Common
 dist
 node_modules
+.vscode/
 .eslintcache
 vite.config.*.timestamp*
 
