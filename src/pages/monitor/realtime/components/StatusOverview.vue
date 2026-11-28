@@ -1,0 +1,253 @@
+<script lang="ts" setup>
+import type { StatusSnapshot } from "@@/apis/monitor/type"
+import { fmtUptime } from "@@/utils/format"
+import ArcGauge from "./ArcGauge.vue"
+import NetworkTraffic from "./NetworkTraffic.vue"
+
+/** 服务器状态总览（SSE status 事件或 /analyze 采集结果） */
+const props = defineProps<{
+  status: StatusSnapshot | null
+}>()
+
+/** 使用率最高的磁盘挂载点 */
+const busiestDisk = computed(() => {
+  const list = props.status?.disk || []
+  if (!list.length) return null
+  return list.reduce((a, b) => ((b.usage_pct || 0) > (a.usage_pct || 0) ? b : a))
+})
+
+const gauges = computed(() => {
+  const s = props.status
+  return [
+    {
+      key: "cpu",
+      label: "CPU",
+      pct: s?.cpu?.usage_pct || 0,
+      sub: `${s?.cpu?.cores || 0} 核 · 负载 ${(s?.cpu?.load_1min ?? 0).toFixed?.(2) ?? s?.cpu?.load_1min ?? 0}`
+    },
+    {
+      key: "memory",
+      label: "内存",
+      pct: s?.memory?.usage_pct || 0,
+      sub: `已用 ${s?.memory?.used_mb ?? 0} MB / 总量 ${s?.memory?.total_mb ?? 0} MB`
+    },
+    {
+      key: "disk",
+      label: "磁盘",
+      pct: busiestDisk.value?.usage_pct || 0,
+      sub: busiestDisk.value
+        ? `已用 ${busiestDisk.value.used_mb ?? 0} MB / 总量 ${busiestDisk.value.total_mb ?? 0} MB`
+        : "无磁盘数据"
+    },
+    {
+      key: "inode",
+      label: "inode 使用率",
+      pct: s?.disk_inode?.max_usage_pct || 0,
+      sub: "文件索引节点最大使用率"
+    }
+  ]
+})
+</script>
+
+<template>
+  <div v-if="status" class="status-overview">
+    <!-- 主机信息 -->
+    <div class="host">
+      <div class="host-info">
+        <div class="host-name">
+          {{ status.host?.hostname || "-" }}
+          <el-tag size="small" type="info" class="host-tag">{{ status.host?.ip || "" }}</el-tag>
+          <el-tag size="small" type="success" class="host-tag">采样 {{ status.timestamp || "" }}</el-tag>
+        </div>
+        <div class="host-sub">
+          {{ status.host?.os || "" }} · {{ status.host?.kernel || "" }} · {{ status.host?.arch || "" }} · 运行 {{ fmtUptime(status.host?.uptime_sec) }}
+        </div>
+      </div>
+    </div>
+
+    <!-- 圆弧仪表盘与网络趋势 -->
+    <div class="metrics-row">
+      <div class="gauges">
+        <div v-for="g in gauges" :key="g.key" class="gauge-card">
+          <ArcGauge :percentage="g.pct" :label="g.label" :sub="g.sub" :size="132" />
+        </div>
+      </div>
+      <NetworkTraffic class="network-traffic" :status="status" />
+    </div>
+
+    <!-- 面板按列独立排列，高度由内容决定 -->
+    <div class="waterfall">
+      <div class="waterfall-column">
+        <div class="panel">
+          <div class="panel-title">磁盘挂载</div>
+          <div v-if="status.disk?.length" class="rows disk-rows">
+            <div v-for="d in status.disk" :key="d.path" class="row">
+              <b>{{ d.path }}</b>
+              <span>{{ d.usage_pct }}% · {{ d.used_mb }}/{{ d.total_mb }} MB</span>
+            </div>
+          </div>
+          <el-empty v-else :image-size="40" description="无数据" />
+        </div>
+        <div class="panel">
+          <div class="panel-title">Top CPU 进程</div>
+          <el-table :data="status.processes?.top_cpu || []" size="small" border>
+            <el-table-column prop="name" label="进程" />
+            <el-table-column prop="pid" label="PID" width="80" />
+            <el-table-column label="CPU" width="90">
+              <template #default="{ row }">{{ row.cpu_pct }}%</template>
+            </el-table-column>
+            <el-table-column label="MEM" width="90">
+              <template #default="{ row }">{{ row.mem_pct }}%</template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+      <div class="waterfall-column">
+        <div class="panel">
+          <div class="panel-title">关键服务</div>
+          <div v-if="Object.keys(status.services || {}).length" class="rows">
+            <div v-for="(val, key) in status.services" :key="key" class="row">
+              <b>{{ key }}</b>
+              <el-tag size="small" :type="val === 'active' ? 'success' : val === 'inactive' ? 'danger' : 'info'">{{ val }}</el-tag>
+            </div>
+          </div>
+          <el-empty v-else :image-size="40" description="无数据" />
+        </div>
+        <div class="panel">
+          <div class="panel-title">来源 IP TOP5</div>
+          <div v-if="status.security?.top_source_ips?.length" class="rows">
+            <div v-for="x in status.security.top_source_ips" :key="x.ip" class="row">
+              <b>{{ x.ip }}</b>
+              <span>{{ x.count }} 连接</span>
+            </div>
+          </div>
+          <el-empty v-else :image-size="40" description="无数据" />
+        </div>
+      </div>
+    </div>
+  </div>
+  <el-empty v-else description="等待 SSE 推送：服务器状态每 5 秒自动更新" />
+</template>
+
+<style lang="scss" scoped>
+.status-overview {
+  .host {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+    margin-bottom: 16px;
+    .host-name {
+      font-size: 17px;
+      font-weight: 650;
+      .host-tag {
+        margin-left: 8px;
+        font-weight: 400;
+      }
+    }
+    .host-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+    }
+  }
+  .metrics-row {
+    display: flex;
+    align-items: stretch;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .gauges {
+    flex: 2 1 650px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-around;
+    gap: 12px;
+  }
+  .network-traffic {
+    flex: 1 1 300px;
+    min-width: 0;
+  }
+  .gauge-card {
+    flex: 1 1 160px;
+    max-width: 240px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 12px;
+    padding: 14px 8px 12px;
+    background: var(--el-fill-color-extra-light);
+  }
+  .kv {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 6px 18px;
+    font-size: 12.5px;
+    > div {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--el-fill-color-light);
+      span:first-child {
+        color: var(--el-text-color-secondary);
+        white-space: nowrap;
+      }
+      .break {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+  }
+  .waterfall {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 14px;
+  }
+  @media (max-width: 767px) {
+    .waterfall {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+  }
+  .panel {
+    margin-bottom: 12px;
+    .panel-title {
+      font-size: 13px;
+      color: var(--el-text-color-secondary);
+      margin-bottom: 6px;
+    }
+    .rows {
+      border: 1px solid var(--el-border-color-lighter);
+      border-radius: 8px;
+      overflow: hidden;
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 7px 12px;
+        font-size: 12.5px;
+        &:not(:last-child) {
+          border-bottom: 1px solid var(--el-border-color-lighter);
+        }
+        span {
+          color: var(--el-text-color-secondary);
+        }
+      }
+    }
+    .disk-rows .row {
+      padding: 0 12px;
+      margin-top: 7px;
+      margin-bottom: 7px;
+    }
+  }
+}
+</style>
