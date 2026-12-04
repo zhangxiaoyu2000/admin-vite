@@ -27,10 +27,6 @@ const entries = computed(() => {
   if (perms.includes("status")) {
     items.push({ title: "实时状态", desc: "SSE 每 5 秒推送服务器状态与告警", path: "/monitor/realtime", icon: "Odometer", type: "primary" as const })
   }
-  if (perms.includes("config")) {
-    items.push({ title: "系统管理", desc: "用户 / 配置 / IP 黑名单", path: "/system/users", icon: "Setting", type: "warning" as const })
-    items.push({ title: "应用发布", desc: "App 版本管理（规划中）", path: "/app/releases", icon: "UploadFilled", type: "info" as const })
-  }
   return items
 })
 
