@@ -82,8 +82,8 @@ function createRequest(instance: AxiosInstance) {
     const token = getToken()
     // 默认配置
     const defaultConfig: AxiosRequestConfig = {
-      // 接口地址
-      baseURL: import.meta.env.VITE_BASE_URL,
+      // 接口地址（VITE_USE_MOCK 为 true 时发往本地 mock 服务）
+      baseURL: import.meta.env.VITE_USE_MOCK === "true" ? "http://127.0.0.1:8001" : import.meta.env.VITE_BASE_URL,
       // 请求头
       headers: {
         // 携带 Token
