@@ -32,10 +32,6 @@ const entries = computed(() => {
   if (perms.includes("analyze")) {
     items.push({ title: "AI 智能分析", desc: "采集当前状态交给大模型分析", path: "/monitor/analyze", icon: "ChatDotRound", type: "success" as const })
   }
-  if (perms.includes("config")) {
-    items.push({ title: "系统管理", desc: "用户 / 配置 / IP 黑名单", path: "/system/users", icon: "Setting", type: "warning" as const })
-    items.push({ title: "应用发布", desc: "App 版本管理（规划中）", path: "/app/releases", icon: "UploadFilled", type: "info" as const })
-  }
   return items
 })
 
