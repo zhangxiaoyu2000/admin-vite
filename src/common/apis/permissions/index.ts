@@ -8,3 +8,29 @@ export function permissionsApi() {
     method: "get"
   })
 }
+
+/** 新增权限 */
+export function createPermissionApi(data: Permissions.CreatePermissionRequestData) {
+  return request<Permissions.PermissionItem>({
+    url: "/permissions",
+    method: "post",
+    data
+  })
+}
+
+/** 修改权限描述（name 不可改，请求体仅含 description） */
+export function updatePermissionApi(permissionId: number, data: Permissions.UpdatePermissionRequestData) {
+  return request<Permissions.PermissionItem>({
+    url: `/permissions/${permissionId}`,
+    method: "put",
+    data
+  })
+}
+
+/** 删除权限（内置权限由后端 400 拒绝） */
+export function deletePermissionApi(permissionId: number) {
+  return request<Permissions.DeletePermissionResponseData>({
+    url: `/permissions/${permissionId}`,
+    method: "delete"
+  })
+}
