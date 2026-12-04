@@ -104,15 +104,6 @@ export const dynamicRoutes: RouteRecordRaw[] = [
           permissions: ["status"],
           keepAlive: true
         }
-      },
-      {
-        path: "analyze",
-        component: () => import("@/pages/monitor/analyze/index.vue"),
-        name: "AiAnalyze",
-        meta: {
-          title: "AI 智能分析",
-          permissions: ["analyze"]
-        }
       }
     ]
   }

@@ -13,11 +13,9 @@ async function loadHealth() {
   healthLoading.value = true
   try {
     health.value = await healthApi()
-  }
-  catch {
+  } catch {
     health.value = null
-  }
-  finally {
+  } finally {
     healthLoading.value = false
   }
 }
@@ -28,9 +26,6 @@ const entries = computed(() => {
   const items = []
   if (perms.includes("status")) {
     items.push({ title: "实时状态", desc: "SSE 每 5 秒推送服务器状态与告警", path: "/monitor/realtime", icon: "Odometer", type: "primary" as const })
-  }
-  if (perms.includes("analyze")) {
-    items.push({ title: "AI 智能分析", desc: "采集当前状态交给大模型分析", path: "/monitor/analyze", icon: "ChatDotRound", type: "success" as const })
   }
   return items
 })
@@ -48,29 +43,51 @@ onMounted(() => loadHealth())
           <template #header>
             <div class="card-header">
               <span>欢迎，{{ userStore.username || "用户" }}</span>
-              <el-button size="small" :loading="healthLoading" @click="loadHealth">刷新健康状态</el-button>
+              <el-button size="small" :loading="healthLoading" @click="loadHealth">
+                刷新健康状态
+              </el-button>
             </div>
           </template>
 
           <div v-if="health" class="health">
-            <el-tag :type="health.status === 'ok' ? 'success' : 'danger'" size="large">服务 {{ health.status }}</el-tag>
-            <el-tag type="info">v{{ health.version }}</el-tag>
-            <el-tag :type="health.database_ok ? 'success' : 'danger'">数据库 {{ health.database_ok ? "正常" : "异常" }}</el-tag>
-            <el-tag :type="health.collect_script_ok ? 'success' : 'danger'">采集脚本 {{ health.collect_script_ok ? "就绪" : "缺失" }}</el-tag>
-            <el-tag :type="health.monitor_running ? 'success' : 'info'">监控引擎 {{ health.monitor_running ? "运行中" : "已停止" }}</el-tag>
-            <el-tag type="info">SSE 订阅者 {{ health.sse_subscribers }}</el-tag>
-            <div class="health-time">检查时间 {{ health.timestamp }}</div>
+            <el-tag :type="health.status === 'ok' ? 'success' : 'danger'" size="large">
+              服务 {{ health.status }}
+            </el-tag>
+            <el-tag type="info">
+              v{{ health.version }}
+            </el-tag>
+            <el-tag :type="health.database_ok ? 'success' : 'danger'">
+              数据库 {{ health.database_ok ? "正常" : "异常" }}
+            </el-tag>
+            <el-tag :type="health.collect_script_ok ? 'success' : 'danger'">
+              采集脚本 {{ health.collect_script_ok ? "就绪" : "缺失" }}
+            </el-tag>
+            <el-tag :type="health.monitor_running ? 'success' : 'info'">
+              监控引擎 {{ health.monitor_running ? "运行中" : "已停止" }}
+            </el-tag>
+            <el-tag type="info">
+              SSE 订阅者 {{ health.sse_subscribers }}
+            </el-tag>
+            <div class="health-time">
+              检查时间 {{ health.timestamp }}
+            </div>
           </div>
           <el-empty v-else :image-size="60" description="健康检查暂不可用" />
         </el-card>
 
         <el-card shadow="never" class="mt16">
-          <template #header><span>快捷入口</span></template>
+          <template #header>
+            <span>快捷入口</span>
+          </template>
           <el-row :gutter="12">
             <el-col v-for="item in entries" :key="item.path" :xs="12" :md="6">
               <div class="entry" @click="router.push(item.path)">
-                <el-tag :type="item.type" size="large">{{ item.title }}</el-tag>
-                <div class="entry-desc">{{ item.desc }}</div>
+                <el-tag :type="item.type" size="large">
+                  {{ item.title }}
+                </el-tag>
+                <div class="entry-desc">
+                  {{ item.desc }}
+                </div>
               </div>
             </el-col>
           </el-row>
@@ -79,14 +96,22 @@ onMounted(() => loadHealth())
 
       <el-col :xs="24" :md="8">
         <el-card shadow="never">
-          <template #header><span>账号信息</span></template>
+          <template #header>
+            <span>账号信息</span>
+          </template>
           <el-descriptions :column="1" size="small" border>
-            <el-descriptions-item label="用户名">{{ userStore.username }}</el-descriptions-item>
+            <el-descriptions-item label="用户名">
+              {{ userStore.username }}
+            </el-descriptions-item>
             <el-descriptions-item label="角色">
-              <el-tag v-for="r in userStore.roles" :key="r" size="small" class="mr8">{{ r }}</el-tag>
+              <el-tag v-for="r in userStore.roles" :key="r" size="small" class="mr8">
+                {{ r }}
+              </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="权限">
-              <el-tag v-for="p in userStore.permissions" :key="p" size="small" type="info" class="mr8">{{ p }}</el-tag>
+              <el-tag v-for="p in userStore.permissions" :key="p" size="small" type="info" class="mr8">
+                {{ p }}
+              </el-tag>
             </el-descriptions-item>
           </el-descriptions>
           <div class="tips">
