@@ -1,31 +1,90 @@
 <script lang="ts" setup>
-import type { SseLogEntry } from "@/pinia/stores/sse"
-import { healthTagType, severityTagType } from "@@/utils/format"
-import { messageBrief, useSseStore } from "@/pinia/stores/sse"
+import type { NotificationItem } from "@@/apis/notifications/type"
+import { clearNotificationsApi, deleteNotificationApi, markAllNotificationsReadApi, notificationsApi, unreadCountApi } from "@@/apis/notifications"
+import { useSseStore } from "@/pinia/stores/sse"
 
 /**
  * 消息中心（隐藏页面）
  * - 入口：右上角消息按钮面板中的具体消息 / 查看通知历史
- * - 内容：告警 + 系统消息（SSE 产生的 connected 事件不入此列表）
- * - 历史消息来自前端内存（本次会话），后续对接后端接口后可持久化
+ * - 内容：告警 + 系统消息的后端通知历史（时间倒序由后端保证），分页 + 类型筛选
+ * - 行点击进入 /message/{id} 详情页；操作条支持全部已读 / 删除单条 / 清空
+ * - SSE 实时到达仍由全局 store 做本地未读自增；进入本页以后端未读数校准
  */
-const sseStore = useSseStore()
+const router = useRouter()
 
-const { allMessages } = storeToRefs(sseStore)
+const sseStore = useSseStore()
 
 type FilterType = "all" | "alert" | "system"
 
 const filter = ref<FilterType>("all")
+const list = ref<NotificationItem[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(20)
+const loading = ref(false)
 
-const filtered = computed(() =>
-  filter.value === "all" ? allMessages.value : allMessages.value.filter(m => m.type === filter.value)
-)
+/** 头部告警 / 系统消息总数（null 表示获取失败，隐藏标签） */
+const alertTotal = ref<number | null>(null)
+const systemTotal = ref<number | null>(null)
 
-const counts = computed(() => ({
-  all: allMessages.value.length,
-  alert: allMessages.value.filter(m => m.type === "alert").length,
-  system: allMessages.value.filter(m => m.type === "system").length
-}))
+// 刷新列表；失败时置空列表防残留旧数据（错误已由拦截器统一弹中文提示）
+async function load() {
+  loading.value = true
+  try {
+    const data = await notificationsApi({
+      limit: pageSize.value,
+      offset: (page.value - 1) * pageSize.value,
+      ...(filter.value === "all" ? {} : { type: filter.value })
+    })
+    list.value = data.list
+    total.value = data.total
+  } catch {
+    list.value = []
+    total.value = 0
+  } finally {
+    loading.value = false
+  }
+}
+
+// 头部类型总数（复用列表接口，各取 1 条只为拿 total）
+async function loadCounts() {
+  try {
+    const [alerts, systems] = await Promise.all([
+      notificationsApi({ type: "alert", limit: 1 }),
+      notificationsApi({ type: "system", limit: 1 })
+    ])
+    alertTotal.value = alerts.total
+    systemTotal.value = systems.total
+  } catch {
+    // 失败时隐藏头部计数标签，不影响列表
+    alertTotal.value = null
+    systemTotal.value = null
+  }
+}
+
+// 进入页面：以后端未读数校准全局未读数（SSE 到达仍由 store 本地自增）
+async function calibrateUnread() {
+  try {
+    const { count } = await unreadCountApi()
+    sseStore.unread = count
+  } catch {
+    // 校准失败不影响页面，保持本地未读数
+  }
+}
+
+function handleFilterChange() {
+  page.value = 1
+  load()
+}
+
+function handlePageChange() {
+  load()
+}
+
+function handleSizeChange() {
+  page.value = 1
+  load()
+}
 
 function typeTagType(type: string) {
   return type === "alert" ? "danger" : "warning"
@@ -35,41 +94,93 @@ function typeLabel(type: string) {
   return type === "alert" ? "告警" : "系统消息"
 }
 
-function triggerText(data: any): string {
-  const d = data || {}
-  const snap = d.snapshot || {}
-  const list = d.triggers || snap.triggers || []
-  const parts = list.map((t: any) => (typeof t === "string" ? t : t.reason || t.message || t.type || JSON.stringify(t)))
-  return parts.join("；") || "服务器指标异常"
+/** 列表一句话摘要（完整字段见 /message/{id} 详情页） */
+function briefText(item: NotificationItem): string {
+  const c = (item.content || {}) as {
+    text?: string
+    message?: string
+    trigger_reason?: string
+    analysis?: { summary?: string }
+    subscribers?: number
+  }
+  if (item.type === "alert") return c.analysis?.summary || c.trigger_reason || "服务器指标异常"
+  return c.text || c.message || (c.subscribers != null ? `当前订阅者 ${c.subscribers} 个` : "系统消息")
+}
+
+/** ISO 时间 → "YYYY-MM-DD HH:mm:ss" */
+function timeText(iso: string) {
+  return (iso || "").replace("T", " ").slice(0, 19)
+}
+
+function goDetail(item: NotificationItem) {
+  router.push(`/message/${item.id}`)
+}
+
+async function handleReadAll() {
+  try {
+    const { updated } = await markAllNotificationsReadApi()
+    ElMessage.success(`已将 ${updated} 条消息标记为已读`)
+    list.value.forEach((item) => {
+      item.is_read = true
+    })
+    sseStore.unread = 0
+  } catch {
+    // 失败已由拦截器弹错
+  }
+}
+
+async function handleDelete(item: NotificationItem) {
+  try {
+    await deleteNotificationApi(item.id)
+    ElMessage.success("已删除")
+    // 当前页仅剩这条且不是第一页时回退一页
+    if (list.value.length === 1 && page.value > 1) page.value--
+    await Promise.all([load(), loadCounts(), calibrateUnread()])
+  } catch {
+    // 失败已由拦截器弹错
+  }
 }
 
 function handleClear() {
-  ElMessageBox.confirm("确定清空全部消息记录？", "提示", { type: "warning" }).then(() => {
-    sseStore.clearAll()
-    ElMessage.success("已清空")
-  }).catch(() => {})
+  ElMessageBox.confirm("确定清空全部消息记录？该操作不可恢复。", "提示", { type: "warning" })
+    .then(async () => {
+      await clearNotificationsApi()
+      ElMessage.success("已清空")
+      page.value = 1
+      await Promise.all([load(), loadCounts(), calibrateUnread()])
+    })
+    .catch(() => {
+      // 取消确认框 / 清空失败（失败已由拦截器弹错）
+    })
 }
 
-onMounted(() => sseStore.markRead())
+onMounted(() => {
+  load()
+  loadCounts()
+  calibrateUnread()
+})
+
+watch(filter, handleFilterChange)
 </script>
 
 <template>
   <div class="app-container">
-    <el-card shadow="never">
+    <el-card v-loading="loading" shadow="never">
       <template #header>
         <div class="card-header">
           <span>
             消息中心
-            <el-tag size="small" type="danger" class="ml8" :disable-transitions="true">{{ counts.alert }} 告警</el-tag>
-            <el-tag size="small" type="warning" :disable-transitions="true">{{ counts.system }} 系统消息</el-tag>
+            <el-tag v-if="alertTotal != null" size="small" type="danger" class="ml8" :disable-transitions="true">{{ alertTotal }} 告警</el-tag>
+            <el-tag v-if="systemTotal != null" size="small" type="warning" :disable-transitions="true">{{ systemTotal }} 系统消息</el-tag>
           </span>
           <div class="ops">
             <el-radio-group v-model="filter" size="small">
-              <el-radio-button value="all">全部（{{ counts.all }}）</el-radio-button>
+              <el-radio-button value="all">全部</el-radio-button>
               <el-radio-button value="alert">告警</el-radio-button>
               <el-radio-button value="system">系统消息</el-radio-button>
             </el-radio-group>
-            <el-button size="small" :disabled="!counts.all" @click="handleClear">清空</el-button>
+            <el-button size="small" :disabled="!total" @click="handleReadAll">全部已读</el-button>
+            <el-button size="small" :disabled="!total" @click="handleClear">清空</el-button>
           </div>
         </div>
       </template>
@@ -78,59 +189,41 @@ onMounted(() => sseStore.markRead())
         type="info"
         :closable="false"
         show-icon
-        title="消息为本次会话内实时产生（告警 + 系统消息），刷新页面后将重新积累；接入后端历史接口后可持久化保存。"
+        title="消息为后端持久化的通知历史（告警 + 系统消息，时间倒序），刷新或换设备登录后仍保留；点击消息行查看详情。"
         class="mb12"
       />
 
-      <div v-if="!filtered.length" class="empty">
+      <div v-if="!loading && !list.length" class="empty">
         <el-empty description="暂无消息" />
       </div>
 
-      <div v-for="entry in filtered" :key="entry.id" class="msg-item" :class="entry.type">
+      <div
+        v-for="item in list"
+        :key="item.id"
+        class="msg-item"
+        :class="[item.type, { unread: !item.is_read }]"
+        @click="goDetail(item)"
+      >
         <div class="head">
-          <el-tag size="small" :type="typeTagType(entry.type)">{{ typeLabel(entry.type) }}</el-tag>
-          <span class="brief">{{ messageBrief(entry) }}</span>
-          <span class="time">{{ entry.time }}</span>
+          <el-tag size="small" :type="typeTagType(item.type)">{{ typeLabel(item.type) }}</el-tag>
+          <span v-if="!item.is_read" class="dot" />
+          <span class="brief">{{ briefText(item) }}</span>
+          <span class="time">{{ timeText(item.created_at) }}</span>
+          <el-button size="small" type="danger" text @click.stop="handleDelete(item)">删除</el-button>
         </div>
+      </div>
 
-        <!-- 告警详情 -->
-        <template v-if="entry.type === 'alert'">
-          <div class="detail">
-            <div class="row">
-              <span class="k">触发原因</span>
-              <span>{{ triggerText(entry.data) }}</span>
-            </div>
-            <div v-if="entry.data?.analysis" class="row">
-              <span class="k">AI 分析</span>
-              <span>
-                <el-tag size="small" :type="healthTagType(entry.data.analysis.health_level)" class="mr6">
-                  {{ entry.data.analysis.health_level || "-" }}
-                </el-tag>
-                {{ entry.data.analysis.summary || "" }}
-              </span>
-            </div>
-            <ul v-if="(entry.data?.analysis?.issues || []).length" class="issues">
-              <li v-for="(it, i) in entry.data.analysis.issues" :key="i">
-                <el-tag size="small" :type="severityTagType(it.severity)" class="mr6">{{ it.severity }}</el-tag>{{ it.message }}
-              </li>
-            </ul>
-            <ul v-if="(entry.data?.analysis?.recommendations || []).length" class="issues">
-              <li v-for="(x, i) in entry.data.analysis.recommendations" :key="i">💡 {{ x }}</li>
-            </ul>
-          </div>
-          <el-collapse>
-            <el-collapse-item title="原始数据" name="raw">
-              <pre class="raw">{{ JSON.stringify(entry.data, null, 2) }}</pre>
-            </el-collapse-item>
-          </el-collapse>
-        </template>
-
-        <!-- 系统消息：可展开原始数据 -->
-        <el-collapse v-else>
-          <el-collapse-item title="原始数据" name="raw">
-            <pre class="raw">{{ JSON.stringify(entry.data, null, 2) }}</pre>
-          </el-collapse-item>
-        </el-collapse>
+      <div v-if="total > 0" class="pagination">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          background
+          @current-change="handlePageChange"
+          @size-change="handleSizeChange"
+        />
       </div>
     </el-card>
   </div>
@@ -152,9 +245,6 @@ onMounted(() => sseStore.markRead())
 .ml8 {
   margin-left: 8px;
 }
-.mr6 {
-  margin-right: 6px;
-}
 .mb12 {
   margin-bottom: 12px;
 }
@@ -166,14 +256,32 @@ onMounted(() => sseStore.markRead())
   border-radius: 8px;
   padding: 10px 14px;
   margin-bottom: 10px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+  &:hover {
+    border-color: var(--el-color-primary-light-5);
+  }
   &.alert {
     border-color: var(--el-color-danger-light-5);
     background: var(--el-color-danger-light-9);
+    &:hover {
+      border-color: var(--el-color-danger);
+    }
+  }
+  &.unread {
+    border-left: 3px solid var(--el-color-primary);
   }
   .head {
     display: flex;
     align-items: center;
     gap: 10px;
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--el-color-danger);
+      flex-shrink: 0;
+    }
     .brief {
       flex: 1;
       font-size: 13.5px;
@@ -187,33 +295,10 @@ onMounted(() => sseStore.markRead())
       white-space: nowrap;
     }
   }
-  .detail {
-    margin-top: 8px;
-    font-size: 13px;
-    .row {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 6px;
-      .k {
-        color: var(--el-text-color-secondary);
-        white-space: nowrap;
-      }
-    }
-    .issues {
-      margin: 4px 0;
-      padding-left: 18px;
-      li {
-        margin-bottom: 4px;
-      }
-    }
-  }
-  .raw {
-    max-height: 300px;
-    overflow: auto;
-    font-size: 11px;
-    background: var(--el-fill-color-light);
-    padding: 8px;
-    border-radius: 6px;
-  }
+}
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>
