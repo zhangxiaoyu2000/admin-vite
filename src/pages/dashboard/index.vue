@@ -27,6 +27,12 @@ const entries = computed(() => {
   if (perms.includes("status")) {
     items.push({ title: "实时状态", desc: "SSE 每 5 秒推送服务器状态与告警", path: "/monitor/realtime", icon: "Odometer", type: "primary" as const })
   }
+  if (perms.includes("config")) {
+    items.push({ title: "系统管理", desc: "用户 / 角色 / 权限管理", path: "/system/user-mgmt", icon: "Setting", type: "warning" as const })
+    items.push({ title: "系统设置", desc: "系统参数与偏好设置（建设中）", path: "/settings", icon: "Tools", type: "primary" as const })
+    items.push({ title: "角色管理", desc: "角色定义与权限绑定", path: "/system/role-mgmt", icon: "User", type: "success" as const })
+    items.push({ title: "权限管理", desc: "权限标识与分配管理", path: "/system/perm-mgmt", icon: "Key", type: "danger" as const })
+  }
   return items
 })
 
