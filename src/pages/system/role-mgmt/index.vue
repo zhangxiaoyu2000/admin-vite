@@ -4,11 +4,13 @@ import type * as Permissions from "@/common/apis/permissions/type"
 import type * as Roles from "@/common/apis/roles/type"
 import { permissionsApi } from "@/common/apis/permissions"
 import { createRoleApi, deleteRoleApi, rolesApi, updateRoleApi, updateRolePermissionsApi } from "@/common/apis/roles"
+import PermissionGroupPicker from "./components/PermissionGroupPicker.vue"
 
 /**
  * 角色管理页
  * - 列表用 rolesApi()；新增 / 编辑描述 / 删除 / 分配权限对应契约的四个写接口
  * - admin 角色不做前端保护（删除 / 分配权限均可点），失败依赖后端 400 detail 中文提示
+ * - 权限选择用 PermissionGroupPicker 按菜单 / 按钮 / 接口三组勾选，提交仍为权限名数组
  * - 错误提示由拦截器统一弹出，页面 catch 只做上下文处理（保留对话框与已填内容、复位 loading、失败不刷新列表）
  */
 
@@ -29,23 +31,9 @@ async function load() {
   }
 }
 
-// 权限选项（穿梭框数据源，value 取权限标识 name）
+// 权限选项（分组勾选数据源，value 取权限标识 name）
 const permList = ref<Permissions.PermissionItem[]>([])
 const permLoading = ref(false)
-
-/** 穿梭框数据项 */
-interface PermTransferItem {
-  /** 权限标识（作为穿梭框 key 与提交值） */
-  key: string
-  /** 展示文案 */
-  label: string
-  /** 权限描述 */
-  description: string
-}
-
-const permTransferData = computed<PermTransferItem[]>(() =>
-  permList.value.map(perm => ({ key: perm.name, label: perm.name, description: perm.description }))
-)
 
 /** 拉取权限选项；失败选项保持为空（拦截器已弹错），下次打开对话框可重试 */
 async function loadPermissions() {
@@ -259,18 +247,7 @@ onMounted(() => {
           <el-input v-model="createForm.description" type="textarea" :rows="2" maxlength="200" placeholder="选填" />
         </el-form-item>
         <el-form-item label="权限" prop="permissions">
-          <el-transfer
-            v-model="createForm.permissions"
-            :data="permTransferData"
-            :titles="['待选权限', '已选权限']"
-          >
-            <template #default="{ option }">
-              <span class="perm-option">
-                <span>{{ option.label }}</span>
-                <span class="perm-option-desc">{{ option.description }}</span>
-              </span>
-            </template>
-          </el-transfer>
+          <PermissionGroupPicker v-model="createForm.permissions" :options="permList" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -305,11 +282,7 @@ onMounted(() => {
 
     <!-- 分配权限（admin 行同样放行，失败依赖后端提示） -->
     <el-dialog v-model="assignVisible" :title="`分配权限：${assignRoleName}`" width="600px" :close-on-click-modal="false">
-      <el-transfer
-        v-model="assignPermissions"
-        :data="permTransferData"
-        :titles="['待选权限', '已选权限']"
-      />
+      <PermissionGroupPicker v-model="assignPermissions" :options="permList" />
       <template #footer>
         <el-button @click="assignVisible = false">
           取消
@@ -332,14 +305,5 @@ onMounted(() => {
 }
 .cell-muted {
   color: var(--el-text-color-placeholder);
-}
-.perm-option {
-  display: inline-flex;
-  flex-direction: column;
-  line-height: 1.4;
-}
-.perm-option-desc {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
 }
 </style>
