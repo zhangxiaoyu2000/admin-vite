@@ -1,18 +1,27 @@
 <script lang="ts" setup>
+import type { NotificationItem } from "@@/apis/notifications/type"
 import { Bell } from "@element-plus/icons-vue"
-import { messageBrief, useSseStore } from "@/pinia/stores/sse"
+import { notificationsApi, unreadCountApi } from "@@/apis/notifications"
+import { useSseStore } from "@/pinia/stores/sse"
 
 /**
  * 右上角消息按钮
- * - 静态的 通知/消息/待办 列表已删除，后续对接后端接口
- * - 当前展示本次会话的实时消息（告警 + 系统消息）
- * - 点击具体消息或「查看通知历史」跳转到隐藏页面 /message（消息中心）
+ * - 下拉展示后端最新 10 条通知（GET /notifications?limit=10）：类型标签 + 摘要 + 时间 + 未读态
+ * - 点击具体消息进入详情页 /message/{id}（进入即标记已读，已读只发生在详情页）
+ * - 「查看通知历史」跳转消息列表页 /message
+ * - 徽标：SSE alert/system 到达本地自增，面板打开时按 unread-count 校准；打开面板不再一键清零
  */
 const router = useRouter()
 
 const sseStore = useSseStore()
 
-const { unread, allMessages } = storeToRefs(sseStore)
+/** 下拉里的最新通知列表 */
+const list = ref<NotificationItem[]>([])
+
+const loading = ref(false)
+
+/** 未读徽标数（SSE 到达本地自增 + 面板打开时校准） */
+const badge = ref(0)
 
 /** 面板宽度 */
 const popoverWidth = 360
@@ -20,7 +29,51 @@ const popoverWidth = 360
 /** 面板里最多展示的条数 */
 const PANEL_LIMIT = 10
 
-const recent = computed(() => allMessages.value.slice(0, PANEL_LIMIT))
+// SSE alert/system 到达时本地自增徽标（sse store 只读，仅观察其消息列表长度变化）
+const sseCount = computed(() => sseStore.entries.length + sseStore.alerts.length)
+watch(sseCount, (nv, ov) => {
+  if (nv > ov) badge.value += nv - ov
+})
+
+/** 面板打开：加载最新 10 条 + 按后端校准未读数 */
+function handleOpen() {
+  loadList()
+  calibrateBadge()
+}
+
+/** 加载最新 10 条通知 */
+async function loadList() {
+  loading.value = true
+  try {
+    const data = await notificationsApi({ limit: PANEL_LIMIT })
+    list.value = data.list
+  } catch {
+    // 错误提示已由拦截器统一弹出，这里只清空列表
+    list.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 按后端 unread-count 校准徽标（失败静默，保留本地计数） */
+async function calibrateBadge() {
+  try {
+    badge.value = (await unreadCountApi()).count
+  } catch {}
+}
+
+/** 消息摘要：alert 取 analysis.summary / 触发原因；system 取 content.text 原文摘要 */
+function itemBrief(item: NotificationItem): string {
+  const c = (item.content || {}) as {
+    text?: string
+    trigger_reason?: string
+    analysis?: { summary?: string }
+  }
+  if (item.type === "alert") {
+    return c.analysis?.summary || c.trigger_reason || "服务器指标异常"
+  }
+  return c.text || "-"
+}
 
 function typeTagType(type: string) {
   return type === "alert" ? "danger" : "warning"
@@ -30,17 +83,22 @@ function typeLabel(type: string) {
   return type === "alert" ? "告警" : "系统消息"
 }
 
-/** 点击具体消息 → 消息中心 */
-function goMessage() {
+/** 点击具体消息 → 详情页（详情页进入即标记已读） */
+function goDetail(item: NotificationItem) {
+  router.push(`/message/${item.id}`)
+}
+
+/** 查看通知历史 → 消息列表页 */
+function goHistory() {
   router.push("/message")
 }
 </script>
 
 <template>
   <div class="notify">
-    <el-popover placement="bottom" :width="popoverWidth" trigger="click" @before-leave="sseStore.markRead()">
+    <el-popover placement="bottom" :width="popoverWidth" trigger="click" @show="handleOpen">
       <template #reference>
-        <el-badge :value="unread" :max="99" :hidden="unread === 0">
+        <el-badge :value="badge" :max="99" :hidden="badge === 0">
           <el-tooltip effect="dark" content="消息中心" placement="bottom">
             <el-icon :size="20">
               <Bell />
@@ -50,26 +108,27 @@ function goMessage() {
       </template>
       <template #default>
         <div class="notify-title">消息</div>
-        <el-scrollbar height="360px">
-          <div v-if="!recent.length" class="notify-empty">
+        <el-scrollbar v-loading="loading" height="360px">
+          <div v-if="!list.length" class="notify-empty">
             <el-empty :image-size="60" description="暂无消息" />
           </div>
           <div
-            v-for="entry in recent"
-            :key="entry.id"
+            v-for="item in list"
+            :key="item.id"
             class="notify-item"
-            :class="entry.type"
-            @click="goMessage"
+            :class="item.type"
+            @click="goDetail(item)"
           >
             <div class="item-head">
-              <el-tag size="small" :type="typeTagType(entry.type)">{{ typeLabel(entry.type) }}</el-tag>
-              <span class="item-time">{{ entry.time }}</span>
+              <el-tag size="small" :type="typeTagType(item.type)">{{ typeLabel(item.type) }}</el-tag>
+              <span v-if="!item.is_read" class="item-unread-dot" />
+              <span class="item-time">{{ item.created_at }}</span>
             </div>
-            <div class="item-brief">{{ messageBrief(entry) }}</div>
+            <div class="item-brief">{{ itemBrief(item) }}</div>
           </div>
         </el-scrollbar>
         <div class="notify-history">
-          <el-button link @click="goMessage">
+          <el-button link @click="goHistory">
             查看通知历史
           </el-button>
         </div>
@@ -101,9 +160,17 @@ function goMessage() {
   }
   .item-head {
     display: flex;
-    justify-content: space-between;
     align-items: center;
+    gap: 6px;
+    .item-unread-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--el-color-danger);
+      flex-shrink: 0;
+    }
     .item-time {
+      margin-left: auto;
       font-size: 12px;
       color: var(--el-text-color-secondary);
     }
