@@ -254,7 +254,7 @@ onMounted(() => load())
         <div class="card-header">
           <span>用户管理</span>
           <div>
-            <el-button type="primary" size="small" @click="openCreateDialog">
+            <el-button v-permission="['user:create']" type="primary" size="small" @click="openCreateDialog">
               新增用户
             </el-button>
             <el-button size="small" :loading="loading" @click="load()">
@@ -289,16 +289,16 @@ onMounted(() => load())
         <el-table-column prop="created_at" label="创建时间" min-width="160" />
         <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" link type="primary" @click="openEditDialog(row as UserItem)">
+            <el-button v-permission="['user:update']" size="small" link type="primary" @click="openEditDialog(row as UserItem)">
               编辑
             </el-button>
-            <el-button size="small" link :type="Number(row.status) === 1 ? 'danger' : 'success'" :disabled="togglingId !== null" @click="toggleStatus(row as UserItem)">
+            <el-button v-permission="['user:update']" size="small" link :type="Number(row.status) === 1 ? 'danger' : 'success'" :disabled="togglingId !== null" @click="toggleStatus(row as UserItem)">
               {{ Number(row.status) === 1 ? "停用" : "启用" }}
             </el-button>
-            <el-button size="small" link type="warning" @click="openResetPwdDialog(row as UserItem)">
+            <el-button v-permission="['user:reset_password']" size="small" link type="warning" @click="openResetPwdDialog(row as UserItem)">
               重置密码
             </el-button>
-            <el-button size="small" link type="primary" @click="openAssignRolesDialog(row as UserItem)">
+            <el-button v-permission="['user:assign_roles']" size="small" link type="primary" @click="openAssignRolesDialog(row as UserItem)">
               分配角色
             </el-button>
           </template>
