@@ -5,7 +5,8 @@ import { createPermissionApi, deletePermissionApi, permissionsApi, updatePermiss
 
 /**
  * 权限管理页面
- * - 列表展示全部权限（标识 / 描述 / 创建时间），支持新增 / 编辑描述 / 删除
+ * - 列表展示全部权限（标识 / 类型 / 描述 / 创建时间），支持新增 / 编辑 / 删除
+ * - 类型标记 is_menu / is_button / is_api 可并存，全显标签；新增 / 编辑对话框三选至少一项
  * - 内置权限（status/analyze/events/config）不可删除：前端禁用 + 后端 400 兜底
  * - 新增权限仅数据层生效并重拉列表，不自动生成路由、不联动全权限集合
  */
@@ -40,12 +41,18 @@ const createFormRef = useTemplateRef("createFormRef")
 /** 新增表单数据 */
 const createFormData = reactive({
   name: "",
-  description: ""
+  description: "",
+  is_menu: false,
+  is_button: false,
+  is_api: false
 })
 
-/** 编辑描述表单数据（请求体仅含 description） */
+/** 编辑表单数据（请求体始终携带 description 与三个类型标记） */
 const editFormData = reactive({
-  description: ""
+  description: "",
+  is_menu: false,
+  is_button: false,
+  is_api: false
 })
 
 /** 新增表单校验规则（唯一性由后端 400 兜底提示） */
@@ -54,6 +61,11 @@ const createFormRules: FormRules = {
     { required: true, message: "请输入权限标识", trigger: "blur" },
     { pattern: /^\w{3,64}$/, message: "权限标识须为 3~64 位字母、数字或下划线", trigger: "blur" }
   ]
+}
+
+/** 是否至少勾选了一个权限类型（前端预校验，后端 400 兜底） */
+function hasTypeSelected(formData: Pick<Permissions.PermissionItem, "is_menu" | "is_button" | "is_api">) {
+  return formData.is_menu || formData.is_button || formData.is_api
 }
 
 /** 拉取权限列表 */
@@ -78,17 +90,27 @@ function isBuiltin(row: Permissions.PermissionItem) {
 function handleCreate() {
   createFormData.name = ""
   createFormData.description = ""
+  createFormData.is_menu = false
+  createFormData.is_button = false
+  createFormData.is_api = false
   createVisible.value = true
 }
 
 /** 提交新增权限 */
 function handleCreateSubmit() {
+  if (!hasTypeSelected(createFormData)) {
+    ElMessage.warning("权限类型至少选择一项")
+    return
+  }
   createFormRef.value?.validate((valid) => {
     if (!valid) return
     createSubmitting.value = true
     createPermissionApi({
       name: createFormData.name,
-      description: createFormData.description
+      description: createFormData.description,
+      is_menu: createFormData.is_menu,
+      is_button: createFormData.is_button,
+      is_api: createFormData.is_api
     }).then(() => {
       ElMessage.success("新增成功")
       createVisible.value = false
@@ -101,19 +123,29 @@ function handleCreateSubmit() {
   })
 }
 
-/** 打开编辑描述对话框 */
+/** 打开编辑对话框（按该行回显描述与类型标记） */
 function handleEdit(row: Permissions.PermissionItem) {
   editing.value = row
   editFormData.description = row.description
+  editFormData.is_menu = row.is_menu
+  editFormData.is_button = row.is_button
+  editFormData.is_api = row.is_api
   editVisible.value = true
 }
 
-/** 提交编辑描述（清空后提交 description: "" 允许清空） */
+/** 提交编辑（始终携带三个类型标记；清空后提交 description: "" 允许清空） */
 function handleEditSubmit() {
   if (!editing.value) return
+  if (!hasTypeSelected(editFormData)) {
+    ElMessage.warning("权限类型至少选择一项")
+    return
+  }
   editSubmitting.value = true
   updatePermissionApi(editing.value.id, {
-    description: editFormData.description
+    description: editFormData.description,
+    is_menu: editFormData.is_menu,
+    is_button: editFormData.is_button,
+    is_api: editFormData.is_api
   }).then(() => {
     ElMessage.success("保存成功")
     editVisible.value = false
@@ -162,6 +194,23 @@ onMounted(load)
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="类型" width="160">
+          <template #default="{ row }">
+            <!-- is_menu / is_button / is_api 可并存，全部显示 -->
+            <template v-if="hasTypeSelected(row as Permissions.PermissionItem)">
+              <el-tag v-if="row.is_menu" type="success" class="type-tag">
+                菜单
+              </el-tag>
+              <el-tag v-if="row.is_button" type="warning" class="type-tag">
+                按钮
+              </el-tag>
+              <el-tag v-if="row.is_api" type="primary" class="type-tag">
+                接口
+              </el-tag>
+            </template>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="描述" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.description || "-" }}
@@ -171,7 +220,7 @@ onMounted(load)
         <el-table-column label="操作" width="180">
           <template #default="{ row }">
             <el-button link type="primary" @click="handleEdit(row as Permissions.PermissionItem)">
-              编辑描述
+              编辑
             </el-button>
             <!-- 内置权限：删除按钮禁用 + tooltip 提示 -->
             <el-tooltip v-if="isBuiltin(row as Permissions.PermissionItem)" content="内置权限不可删除" placement="top">
@@ -198,6 +247,17 @@ onMounted(load)
         <el-form-item label="描述">
           <el-input v-model.trim="createFormData.description" type="textarea" :rows="3" placeholder="选填" />
         </el-form-item>
+        <el-form-item label="权限类型">
+          <el-checkbox v-model="createFormData.is_menu">
+            菜单
+          </el-checkbox>
+          <el-checkbox v-model="createFormData.is_button">
+            按钮
+          </el-checkbox>
+          <el-checkbox v-model="createFormData.is_api">
+            接口
+          </el-checkbox>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">
@@ -209,14 +269,25 @@ onMounted(load)
       </template>
     </el-dialog>
 
-    <!-- 编辑描述（name 只读不可改） -->
-    <el-dialog v-model="editVisible" title="编辑描述" width="480px">
+    <!-- 编辑权限（name 只读不可改，类型标记按行回显） -->
+    <el-dialog v-model="editVisible" title="编辑权限" width="480px">
       <el-form :model="editFormData" label-width="80px">
         <el-form-item label="权限标识">
           <el-input :model-value="editing?.name" disabled />
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model.trim="editFormData.description" type="textarea" :rows="3" placeholder="可为空，保存后即清空描述" />
+        </el-form-item>
+        <el-form-item label="权限类型">
+          <el-checkbox v-model="editFormData.is_menu">
+            菜单
+          </el-checkbox>
+          <el-checkbox v-model="editFormData.is_button">
+            按钮
+          </el-checkbox>
+          <el-checkbox v-model="editFormData.is_api">
+            接口
+          </el-checkbox>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -241,5 +312,11 @@ onMounted(load)
   display: inline-flex;
   margin-left: 12px;
   vertical-align: middle;
+}
+.type-tag {
+  margin-right: 6px;
+  &:last-of-type {
+    margin-right: 0;
+  }
 }
 </style>

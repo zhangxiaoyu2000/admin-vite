@@ -18,7 +18,7 @@ export function createPermissionApi(data: Permissions.CreatePermissionRequestDat
   })
 }
 
-/** 修改权限描述（name 不可改，请求体仅含 description） */
+/** 修改权限（name 不可改；请求体携带 description 与三个类型标记，三类型全 0 由后端 400 兜底） */
 export function updatePermissionApi(permissionId: number, data: Permissions.UpdatePermissionRequestData) {
   return request<Permissions.PermissionItem>({
     url: `/permissions/${permissionId}`,

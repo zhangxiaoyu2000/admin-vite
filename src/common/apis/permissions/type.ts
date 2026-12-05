@@ -8,6 +8,12 @@ export interface PermissionItem {
   name: string
   /** 权限描述 */
   description: string
+  /** 是否为菜单类型 */
+  is_menu: boolean
+  /** 是否为按钮类型 */
+  is_button: boolean
+  /** 是否为接口类型 */
+  is_api: boolean
   /** 创建时间 */
   created_at: string
 }
@@ -18,12 +24,24 @@ export interface CreatePermissionRequestData {
   name: string
   /** 权限描述（选填） */
   description?: string
+  /** 是否为菜单类型（选填，默认 false） */
+  is_menu?: boolean
+  /** 是否为按钮类型（选填，默认 false） */
+  is_button?: boolean
+  /** 是否为接口类型（选填，默认 false） */
+  is_api?: boolean
 }
 
-/** PUT /permissions/{permission_id} 请求体（仅可修改描述） */
+/** PUT /permissions/{permission_id} 请求体（可修改描述与类型标记） */
 export interface UpdatePermissionRequestData {
   /** 权限描述（传空字符串表示清空描述） */
   description?: string
+  /** 是否为菜单类型（选填，默认 false） */
+  is_menu?: boolean
+  /** 是否为按钮类型（选填，默认 false） */
+  is_button?: boolean
+  /** 是否为接口类型（选填，默认 false） */
+  is_api?: boolean
 }
 
 /** DELETE /permissions/{permission_id} 响应 */
