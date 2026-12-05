@@ -71,6 +71,16 @@ export const constantRoutes: RouteRecordRaw[] = [
           hidden: true,
           elIcon: "Bell"
         }
+      },
+      {
+        // 消息详情：隐藏页面，仅从消息中心/消息下拉进入，不在侧栏展示
+        path: "message/:id",
+        component: () => import("@/pages/message/detail.vue"),
+        name: "MessageDetail",
+        meta: {
+          title: "消息详情",
+          hidden: true
+        }
       }
     ]
   }
