@@ -106,6 +106,68 @@ export const dynamicRoutes: RouteRecordRaw[] = [
         }
       }
     ]
+  },
+  {
+    path: "/system",
+    component: Layouts,
+    redirect: "/system/user-mgmt",
+    name: "System",
+    meta: {
+      title: "系统管理",
+      elIcon: "Setting",
+      alwaysShow: true,
+      permissions: ["config"]
+    },
+    children: [
+      {
+        path: "user-mgmt",
+        component: () => import("@/pages/system/user-mgmt/index.vue"),
+        name: "SystemUserMgmt",
+        meta: {
+          title: "用户管理",
+          permissions: ["config"]
+        }
+      },
+      {
+        path: "role-mgmt",
+        component: () => import("@/pages/system/role-mgmt/index.vue"),
+        name: "SystemRoleMgmt",
+        meta: {
+          title: "角色管理",
+          permissions: ["config"]
+        }
+      },
+      {
+        path: "perm-mgmt",
+        component: () => import("@/pages/system/perm-mgmt/index.vue"),
+        name: "SystemPermMgmt",
+        meta: {
+          title: "权限管理",
+          permissions: ["config"]
+        }
+      }
+    ]
+  },
+  {
+    path: "/settings",
+    component: Layouts,
+    name: "Settings",
+    meta: {
+      title: "系统设置",
+      elIcon: "Tools",
+      permissions: ["config"]
+    },
+    children: [
+      {
+        path: "",
+        component: () => import("@/pages/settings/index.vue"),
+        name: "SettingsIndex",
+        meta: {
+          title: "系统设置",
+          permissions: ["config"]
+        }
+      }
+    ]
   }
 ]
 
