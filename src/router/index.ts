@@ -79,7 +79,7 @@ export const constantRoutes: RouteRecordRaw[] = [
 /**
  * @name 动态路由
  * @description 用来放置有权限 (roles / permissions 属性) 的路由
- * @description 权限标识对应 JWT 中的 perms：status / analyze / events / config（admin 天然全权限）
+ * @description 权限标识对应契约 v2 权限点：status / config / settings 等（admin 天然全权限）
  * @description 必须带有唯一的 Name 属性
  */
 export const dynamicRoutes: RouteRecordRaw[] = [
@@ -155,7 +155,7 @@ export const dynamicRoutes: RouteRecordRaw[] = [
     meta: {
       title: "系统设置",
       elIcon: "Tools",
-      permissions: ["config"]
+      permissions: ["settings"]
     },
     children: [
       {
@@ -164,7 +164,7 @@ export const dynamicRoutes: RouteRecordRaw[] = [
         name: "SettingsIndex",
         meta: {
           title: "系统设置",
-          permissions: ["config"]
+          permissions: ["settings"]
         }
       }
     ]
