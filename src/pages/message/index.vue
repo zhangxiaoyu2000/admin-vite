@@ -253,145 +253,152 @@ watch(filter, handleFilterChange)
 </script>
 
 <template>
-  <!-- 桌面端：保持原有布局（类型 radio 筛选 + 卡片行 + 完整分页器） -->
-  <div v-if="!isMobile" class="app-container">
-    <el-card v-loading="loading" shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>
-            消息中心
-            <el-tag v-if="alertTotal != null" size="small" type="danger" class="ml8" :disable-transitions="true">{{ alertTotal }} 告警</el-tag>
-            <el-tag v-if="systemTotal != null" size="small" type="warning" :disable-transitions="true">{{ systemTotal }} 系统消息</el-tag>
-          </span>
-          <div class="ops">
-            <el-radio-group v-model="filter" size="small">
-              <el-radio-button value="all">
-                全部
-              </el-radio-button>
-              <el-radio-button value="alert">
-                告警
-              </el-radio-button>
-              <el-radio-button value="system">
-                系统消息
-              </el-radio-button>
-              <el-radio-button value="pipeline">
-                进度
-              </el-radio-button>
-              <el-radio-button value="cd">
-                部署
-              </el-radio-button>
-            </el-radio-group>
-            <el-button size="small" :disabled="!total" @click="handleReadAll">
-              全部已读
-            </el-button>
-            <el-button size="small" :disabled="!total" @click="handleClear">
-              清空
-            </el-button>
+  <!--
+    必须保持单一根元素：AppMain 用 <transition mode="out-in"> 包裹路由组件，
+    根节点为多根 fragment 时离场过渡无法完成，离开本页后 RouterView 会渲染为空（白屏）。
+    桌面 / 移动分支改为根元素内部的 <template v-if> / <template v-else>，DOM 结构与样式不变。
+  -->
+  <div class="app-container" :class="{ 'message-mobile': isMobile }">
+    <!-- 桌面端：保持原有布局（类型 radio 筛选 + 卡片行 + 完整分页器） -->
+    <template v-if="!isMobile">
+      <el-card v-loading="loading" shadow="never">
+        <template #header>
+          <div class="card-header">
+            <span>
+              消息中心
+              <el-tag v-if="alertTotal != null" size="small" type="danger" class="ml8" :disable-transitions="true">{{ alertTotal }} 告警</el-tag>
+              <el-tag v-if="systemTotal != null" size="small" type="warning" :disable-transitions="true">{{ systemTotal }} 系统消息</el-tag>
+            </span>
+            <div class="ops">
+              <el-radio-group v-model="filter" size="small">
+                <el-radio-button value="all">
+                  全部
+                </el-radio-button>
+                <el-radio-button value="alert">
+                  告警
+                </el-radio-button>
+                <el-radio-button value="system">
+                  系统消息
+                </el-radio-button>
+                <el-radio-button value="pipeline">
+                  进度
+                </el-radio-button>
+                <el-radio-button value="cd">
+                  部署
+                </el-radio-button>
+              </el-radio-group>
+              <el-button size="small" :disabled="!total" @click="handleReadAll">
+                全部已读
+              </el-button>
+              <el-button size="small" :disabled="!total" @click="handleClear">
+                清空
+              </el-button>
+            </div>
           </div>
-        </div>
-      </template>
+        </template>
 
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="消息为后端持久化的通知历史（告警 / 系统 / 进度 / 部署，时间倒序），刷新或换设备登录后仍保留；点击消息行查看详情。"
-        class="mb12"
-      />
-
-      <div v-if="!loading && !list.length" class="empty">
-        <el-empty description="暂无消息" />
-      </div>
-
-      <div
-        v-for="item in list"
-        :key="item.id"
-        class="msg-item"
-        :class="[item.type, { unread: !item.is_read }]"
-        @click="goDetail(item)"
-      >
-        <div class="head">
-          <el-tag size="small" :type="typeTagType(item.type)">
-            {{ typeLabel(item.type) }}
-          </el-tag>
-          <span v-if="!item.is_read" class="dot" />
-          <span class="brief">{{ briefText(item) }}</span>
-          <span class="time">{{ timeText(item.created_at) }}</span>
-          <el-button size="small" type="danger" text @click.stop="handleDelete(item)">
-            删除
-          </el-button>
-        </div>
-      </div>
-
-      <div v-if="total > 0" class="pagination">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @current-change="handlePageChange"
-          @size-change="handleSizeChange"
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="消息为后端持久化的通知历史（告警 / 系统 / 进度 / 部署，时间倒序），刷新或换设备登录后仍保留；点击消息行查看详情。"
+          class="mb12"
         />
-      </div>
-    </el-card>
-  </div>
 
-  <!-- 移动端：顶部下拉筛选 + 单列卡片 + 简化分页（MobileCardList） -->
-  <div v-else class="app-container message-mobile">
-    <div class="mobile-head">
-      <h2 class="mobile-title">
-        消息中心
-      </h2>
-      <div class="mobile-counts">
-        <el-tag v-if="alertTotal != null" size="small" type="danger" :disable-transitions="true">{{ alertTotal }} 告警</el-tag>
-        <el-tag v-if="systemTotal != null" size="small" type="warning" :disable-transitions="true">{{ systemTotal }} 系统消息</el-tag>
-      </div>
-    </div>
+        <div v-if="!loading && !list.length" class="empty">
+          <el-empty description="暂无消息" />
+        </div>
 
-    <div class="mobile-toolbar">
-      <el-select v-model="filter" class="mobile-filter" size="large" aria-label="消息类型筛选">
-        <el-option v-for="opt in filterOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-      </el-select>
-      <div class="mobile-ops">
-        <el-button class="mobile-op-btn" :disabled="!total" @click="handleReadAll">
-          全部已读
-        </el-button>
-        <el-button class="mobile-op-btn" :disabled="!total" @click="handleClear">
-          清空
-        </el-button>
-      </div>
-    </div>
-
-    <MobileCardList
-      :items="mobileItems"
-      :loading="loading"
-      :failed="failed"
-      :total="total"
-      :page="page"
-      :page-size="pageSize"
-      :actions="mobileActions"
-      empty-text="暂无消息"
-      @page-change="handleMobilePageChange"
-      @retry="load"
-      @action="handleMobileAction"
-    >
-      <template #item="{ item }">
-        <div class="msg-card" :class="[item.type, { unread: !item.is_read }]">
-          <div class="msg-card-head">
+        <div
+          v-for="item in list"
+          :key="item.id"
+          class="msg-item"
+          :class="[item.type, { unread: !item.is_read }]"
+          @click="goDetail(item)"
+        >
+          <div class="head">
             <el-tag size="small" :type="typeTagType(item.type)">
               {{ typeLabel(item.type) }}
             </el-tag>
             <span v-if="!item.is_read" class="dot" />
+            <span class="brief">{{ briefText(item) }}</span>
             <span class="time">{{ timeText(item.created_at) }}</span>
-          </div>
-          <div class="msg-card-brief">
-            {{ mobileBrief(item) }}
+            <el-button size="small" type="danger" text @click.stop="handleDelete(item)">
+              删除
+            </el-button>
           </div>
         </div>
-      </template>
-    </MobileCardList>
+
+        <div v-if="total > 0" class="pagination">
+          <el-pagination
+            v-model:current-page="page"
+            v-model:page-size="pageSize"
+            :total="total"
+            :page-sizes="[10, 20, 50]"
+            layout="total, sizes, prev, pager, next"
+            background
+            @current-change="handlePageChange"
+            @size-change="handleSizeChange"
+          />
+        </div>
+      </el-card>
+    </template>
+
+    <!-- 移动端：顶部下拉筛选 + 单列卡片 + 简化分页（MobileCardList） -->
+    <template v-else>
+      <div class="mobile-head">
+        <h2 class="mobile-title">
+          消息中心
+        </h2>
+        <div class="mobile-counts">
+          <el-tag v-if="alertTotal != null" size="small" type="danger" :disable-transitions="true">{{ alertTotal }} 告警</el-tag>
+          <el-tag v-if="systemTotal != null" size="small" type="warning" :disable-transitions="true">{{ systemTotal }} 系统消息</el-tag>
+        </div>
+      </div>
+
+      <div class="mobile-toolbar">
+        <el-select v-model="filter" class="mobile-filter" size="large" aria-label="消息类型筛选">
+          <el-option v-for="opt in filterOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+        </el-select>
+        <div class="mobile-ops">
+          <el-button class="mobile-op-btn" :disabled="!total" @click="handleReadAll">
+            全部已读
+          </el-button>
+          <el-button class="mobile-op-btn" :disabled="!total" @click="handleClear">
+            清空
+          </el-button>
+        </div>
+      </div>
+
+      <MobileCardList
+        :items="mobileItems"
+        :loading="loading"
+        :failed="failed"
+        :total="total"
+        :page="page"
+        :page-size="pageSize"
+        :actions="mobileActions"
+        empty-text="暂无消息"
+        @page-change="handleMobilePageChange"
+        @retry="load"
+        @action="handleMobileAction"
+      >
+        <template #item="{ item }">
+          <div class="msg-card" :class="[item.type, { unread: !item.is_read }]">
+            <div class="msg-card-head">
+              <el-tag size="small" :type="typeTagType(item.type)">
+                {{ typeLabel(item.type) }}
+              </el-tag>
+              <span v-if="!item.is_read" class="dot" />
+              <span class="time">{{ timeText(item.created_at) }}</span>
+            </div>
+            <div class="msg-card-brief">
+              {{ mobileBrief(item) }}
+            </div>
+          </div>
+        </template>
+      </MobileCardList>
+    </template>
   </div>
 </template>
 
