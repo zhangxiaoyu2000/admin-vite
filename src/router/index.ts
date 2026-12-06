@@ -81,6 +81,16 @@ export const constantRoutes: RouteRecordRaw[] = [
           title: "消息详情",
           hidden: true
         }
+      },
+      {
+        // 项目详情（CD 面板）：隐藏页面，仅从项目目录页点击项目进入，不在侧栏展示
+        path: "projects/:id",
+        component: () => import("@/pages/projects/detail.vue"),
+        name: "ProjectDetail",
+        meta: {
+          title: "项目详情",
+          hidden: true
+        }
       }
     ]
   }
