@@ -6,8 +6,8 @@ export interface ListNotificationsRequestData {
   limit?: number
   /** 偏移量（≥0，默认 0） */
   offset?: number
-  /** 消息类型（alert|system，不传=全部） */
-  type?: "alert" | "system"
+  /** 消息类型（alert|system|pipeline|cd，不传=全部） */
+  type?: "alert" | "system" | "pipeline" | "cd"
   /** 是否仅未读（默认 false） */
   unread_only?: boolean
 }
@@ -18,9 +18,11 @@ export interface NotificationItem {
   id: number
   /** 消息来源，如 "sse"、"system" */
   source: string
-  /** 消息类型：alert 预警 / system 系统 */
-  type: "alert" | "system"
-  /** 消息内容（契约 v2 仅约定 object 自由结构，字段明细未提供，下游消费处自行收窄） */
+  /**
+   * 消息类型：alert 预警 / system 系统 / pipeline 进度（AI skills 上报的流水线事件，source=ai） / cd 部署（部署事件）
+   */
+  type: "alert" | "system" | "pipeline" | "cd"
+  /** 消息内容（自由结构；pipeline/cd 约定 `{ project, skill, stage, status, message }`，其余类型下游消费处自行收窄） */
   content: Record<string, unknown>
   /** 是否已读 */
   is_read: boolean
