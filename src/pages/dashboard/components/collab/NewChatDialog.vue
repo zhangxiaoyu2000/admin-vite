@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import type { AiProjectItem, CreateAiChatResponseData } from "@@/apis/ai/type"
-import { createAiChatApi, listAiProjectsApi } from "@@/apis/ai"
+import { createAiChatApi, listAiChatsApi, listAiProjectsApi } from "@@/apis/ai"
 import { useDevice } from "@@/composables/useDevice"
 
 /**
@@ -9,7 +9,8 @@ import { useDevice } from "@@/composables/useDevice"
  * - 项目来源：GET /v1/ai/projects；展示「项目名 + 文件夹路径」区分同名项目
  * - 关联键：提交 project_id（名称只用于展示，不再按名称关联）
  * - 交互：必须选项目（契约要求 project_id 必填），title 可选，留空由后端按首条消息生成
- * - 失败态：错误提示由接口拦截器统一处理，本组件只维护提交中的 loading
+ * - 一项目一会话：创建返回 409 时不弹普通失败，改为查列表找到该项目 open 会话并直接进入
+ * - 失败态：其他错误提示由接口拦截器统一处理，本组件只维护提交中的 loading
  * - 移动端（<992px）：弹窗全屏，标签置顶、输入与底部按钮全宽；桌面端仍为 480px 居中弹窗
  */
 
@@ -81,6 +82,21 @@ watch(visible, (opened) => {
   if (!projects.value.length) loadProjects()
 })
 
+/** 是否为 HTTP 409（一项目一会话：该项目已有进行中的会话） */
+function isConflictError(error: unknown) {
+  return (error as { response?: { status?: number } }).response?.status === 409
+}
+
+/** 409 后查列表找该项目进行中的会话（找不到或查询失败返回 null，保留原错误处理） */
+async function findOpenChat(projectId: number) {
+  try {
+    const chats = await listAiChatsApi()
+    return chats.find(chat => chat.project_id === projectId && chat.status === "open") || null
+  } catch {
+    return null
+  }
+}
+
 async function handleSubmit() {
   const projectId = form.projectId
   if (projectId === undefined) {
@@ -92,8 +108,23 @@ async function handleSubmit() {
     const chat = await createAiChatApi({ project_id: projectId, title: form.title.trim() || undefined })
     emit("created", chat)
     visible.value = false
-  } catch {
-    // 拦截器已提示，保留弹窗让用户重试
+  } catch (error) {
+    // 拦截器已提示；409=该项目已有进行中的会话，自动进入已有会话而不是当作失败
+    if (!isConflictError(error)) return
+    const existing = await findOpenChat(projectId)
+    if (!existing || existing.status !== "open") return
+    const chat: CreateAiChatResponseData = {
+      id: existing.id,
+      project_id: existing.project_id,
+      project_name: existing.project_name,
+      title: existing.title,
+      status: existing.status,
+      created_by: existing.created_by,
+      can_write: existing.can_write
+    }
+    ElMessage.info("该项目已有进行中的会话，已为你打开")
+    emit("created", chat)
+    visible.value = false
   } finally {
     creating.value = false
   }
