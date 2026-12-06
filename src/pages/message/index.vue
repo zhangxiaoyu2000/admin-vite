@@ -6,7 +6,7 @@ import { useSseStore } from "@/pinia/stores/sse"
 /**
  * 消息中心（隐藏页面）
  * - 入口：右上角消息按钮面板中的具体消息 / 查看通知历史
- * - 内容：告警 + 系统消息的后端通知历史（时间倒序由后端保证），分页 + 类型筛选
+ * - 内容：告警 / 系统 / 进度 / 部署的后端通知历史（时间倒序由后端保证），分页 + 类型筛选
  * - 行点击进入 /message/{id} 详情页；操作条支持全部已读 / 删除单条 / 清空
  * - SSE 实时到达仍由全局 store 做本地未读自增；进入本页以后端未读数校准
  */
@@ -14,7 +14,7 @@ const router = useRouter()
 
 const sseStore = useSseStore()
 
-type FilterType = "all" | "alert" | "system"
+type FilterType = "all" | "alert" | "system" | "pipeline" | "cd"
 
 const filter = ref<FilterType>("all")
 const list = ref<NotificationItem[]>([])
@@ -87,11 +87,45 @@ function handleSizeChange() {
 }
 
 function typeTagType(type: string) {
-  return type === "alert" ? "danger" : "warning"
+  if (type === "alert") return "danger"
+  if (type === "pipeline") return "primary"
+  if (type === "cd") return "success"
+  return "warning"
 }
 
 function typeLabel(type: string) {
-  return type === "alert" ? "告警" : "系统消息"
+  if (type === "alert") return "告警"
+  if (type === "system") return "系统消息"
+  if (type === "pipeline") return "进度"
+  if (type === "cd") return "部署"
+  // 前端枚举落后于后端时不让标签空着，直接回显原类型值
+  return type || "未知类型"
+}
+
+/** pipeline/cd 通知摘要：按契约 content 的 project/skill/stage/status/message 拼接 */
+function collabBrief(content: Record<string, unknown>): string {
+  const c = (content || {}) as {
+    project?: string
+    skill?: string
+    stage?: string
+    status?: string
+    message?: string
+    text?: string
+  }
+  const parts = [c.project, c.skill, c.stage, c.status].filter((v): v is string => Boolean(v))
+  if (c.message) parts.push(c.message)
+  if (parts.length) return parts.join(" · ")
+  // 结构不符（旧数据 / 未知来源）时退回 text/message，再退化为原文 JSON
+  return c.text || c.message || rawText(content)
+}
+
+/** content 原文兜底：序列化异常时返回占位文案，保证列表渲染不抛错 */
+function rawText(content: unknown): string {
+  try {
+    return JSON.stringify(content) || "消息"
+  } catch {
+    return "消息"
+  }
 }
 
 /** 列表一句话摘要（完整字段见 /message/{id} 详情页） */
@@ -104,7 +138,10 @@ function briefText(item: NotificationItem): string {
     subscribers?: number
   }
   if (item.type === "alert") return c.analysis?.summary || c.trigger_reason || "服务器指标异常"
-  return c.text || c.message || (c.subscribers != null ? `当前订阅者 ${c.subscribers} 个` : "系统消息")
+  if (item.type === "pipeline" || item.type === "cd") return collabBrief(item.content)
+  if (item.type === "system") return c.text || c.message || (c.subscribers != null ? `当前订阅者 ${c.subscribers} 个` : "系统消息")
+  // 未知类型兜底：沿用 text/message 摘要，再退化为原文 JSON
+  return c.text || c.message || rawText(item.content)
 }
 
 /** ISO 时间 → "YYYY-MM-DD HH:mm:ss" */
@@ -175,12 +212,28 @@ watch(filter, handleFilterChange)
           </span>
           <div class="ops">
             <el-radio-group v-model="filter" size="small">
-              <el-radio-button value="all">全部</el-radio-button>
-              <el-radio-button value="alert">告警</el-radio-button>
-              <el-radio-button value="system">系统消息</el-radio-button>
+              <el-radio-button value="all">
+                全部
+              </el-radio-button>
+              <el-radio-button value="alert">
+                告警
+              </el-radio-button>
+              <el-radio-button value="system">
+                系统消息
+              </el-radio-button>
+              <el-radio-button value="pipeline">
+                进度
+              </el-radio-button>
+              <el-radio-button value="cd">
+                部署
+              </el-radio-button>
             </el-radio-group>
-            <el-button size="small" :disabled="!total" @click="handleReadAll">全部已读</el-button>
-            <el-button size="small" :disabled="!total" @click="handleClear">清空</el-button>
+            <el-button size="small" :disabled="!total" @click="handleReadAll">
+              全部已读
+            </el-button>
+            <el-button size="small" :disabled="!total" @click="handleClear">
+              清空
+            </el-button>
           </div>
         </div>
       </template>
@@ -189,7 +242,7 @@ watch(filter, handleFilterChange)
         type="info"
         :closable="false"
         show-icon
-        title="消息为后端持久化的通知历史（告警 + 系统消息，时间倒序），刷新或换设备登录后仍保留；点击消息行查看详情。"
+        title="消息为后端持久化的通知历史（告警 / 系统 / 进度 / 部署，时间倒序），刷新或换设备登录后仍保留；点击消息行查看详情。"
         class="mb12"
       />
 
@@ -205,11 +258,15 @@ watch(filter, handleFilterChange)
         @click="goDetail(item)"
       >
         <div class="head">
-          <el-tag size="small" :type="typeTagType(item.type)">{{ typeLabel(item.type) }}</el-tag>
+          <el-tag size="small" :type="typeTagType(item.type)">
+            {{ typeLabel(item.type) }}
+          </el-tag>
           <span v-if="!item.is_read" class="dot" />
           <span class="brief">{{ briefText(item) }}</span>
           <span class="time">{{ timeText(item.created_at) }}</span>
-          <el-button size="small" type="danger" text @click.stop="handleDelete(item)">删除</el-button>
+          <el-button size="small" type="danger" text @click.stop="handleDelete(item)">
+            删除
+          </el-button>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { NotificationItem } from "@@/apis/notifications/type"
-import { Bell } from "@element-plus/icons-vue"
 import { notificationsApi, unreadCountApi } from "@@/apis/notifications"
+import { Bell } from "@element-plus/icons-vue"
 import { useSseStore } from "@/pinia/stores/sse"
 
 /**
@@ -62,25 +62,63 @@ async function calibrateBadge() {
   } catch {}
 }
 
-/** 消息摘要：alert 取 analysis.summary / 触发原因；system 取 content.text 原文摘要 */
+/** 消息摘要：alert 取 analysis.summary / 触发原因；pipeline/cd 按 content 字段拼接；其余取 text 摘要，未知结构退回原文 JSON */
 function itemBrief(item: NotificationItem): string {
   const c = (item.content || {}) as {
     text?: string
+    message?: string
     trigger_reason?: string
     analysis?: { summary?: string }
   }
   if (item.type === "alert") {
     return c.analysis?.summary || c.trigger_reason || "服务器指标异常"
   }
-  return c.text || "-"
+  if (item.type === "pipeline" || item.type === "cd") {
+    return collabBrief(item.content)
+  }
+  return c.text || c.message || rawText(item.content)
+}
+
+/** pipeline/cd 通知摘要：按契约 content 的 project/skill/stage/status/message 拼接 */
+function collabBrief(content: Record<string, unknown>): string {
+  const c = (content || {}) as {
+    project?: string
+    skill?: string
+    stage?: string
+    status?: string
+    message?: string
+    text?: string
+  }
+  const parts = [c.project, c.skill, c.stage, c.status].filter((v): v is string => Boolean(v))
+  if (c.message) parts.push(c.message)
+  if (parts.length) return parts.join(" · ")
+  // 结构不符（旧数据 / 未知来源）时退回 text/message，再退化为原文 JSON
+  return c.text || c.message || rawText(content)
+}
+
+/** content 原文兜底：序列化异常时返回占位文案，保证下拉渲染不抛错 */
+function rawText(content: unknown): string {
+  try {
+    return JSON.stringify(content) || "-"
+  } catch {
+    return "-"
+  }
 }
 
 function typeTagType(type: string) {
-  return type === "alert" ? "danger" : "warning"
+  if (type === "alert") return "danger"
+  if (type === "pipeline") return "primary"
+  if (type === "cd") return "success"
+  return "warning"
 }
 
 function typeLabel(type: string) {
-  return type === "alert" ? "告警" : "系统消息"
+  if (type === "alert") return "告警"
+  if (type === "system") return "系统消息"
+  if (type === "pipeline") return "进度"
+  if (type === "cd") return "部署"
+  // 前端枚举落后于后端时不让标签空着，直接回显原类型值
+  return type || "未知类型"
 }
 
 /** 点击具体消息 → 详情页（详情页进入即标记已读） */
@@ -107,7 +145,9 @@ function goHistory() {
         </el-badge>
       </template>
       <template #default>
-        <div class="notify-title">消息</div>
+        <div class="notify-title">
+          消息
+        </div>
         <el-scrollbar v-loading="loading" height="360px">
           <div v-if="!list.length" class="notify-empty">
             <el-empty :image-size="60" description="暂无消息" />
@@ -120,11 +160,15 @@ function goHistory() {
             @click="goDetail(item)"
           >
             <div class="item-head">
-              <el-tag size="small" :type="typeTagType(item.type)">{{ typeLabel(item.type) }}</el-tag>
+              <el-tag size="small" :type="typeTagType(item.type)">
+                {{ typeLabel(item.type) }}
+              </el-tag>
               <span v-if="!item.is_read" class="item-unread-dot" />
               <span class="item-time">{{ item.created_at }}</span>
             </div>
-            <div class="item-brief">{{ itemBrief(item) }}</div>
+            <div class="item-brief">
+              {{ itemBrief(item) }}
+            </div>
           </div>
         </el-scrollbar>
         <div class="notify-history">
