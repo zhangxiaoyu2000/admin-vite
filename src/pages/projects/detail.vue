@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { HookItem } from "@@/apis/cd/type"
 import { getTreeApi, listHooksApi } from "@@/apis/cd"
+import AiPanel from "./components/AiPanel.vue"
 import DeployLogPanel from "./components/DeployLogPanel.vue"
 import HookCard from "./components/HookCard.vue"
 import HookDialog from "./components/HookDialog.vue"
@@ -9,7 +10,7 @@ import HookDialog from "./components/HookDialog.vue"
  * 项目详情页（CD 面板，隐藏页面）
  * - 路由 /projects/:id（constantRoutes 隐藏注册），从项目目录页点击项目进入
  * - 结构：项目头（返回 + 项目名）→ CD 钩子管理（卡片列表 + 创建/编辑/删除/检查/手动部署/重置 webhook/docker 安装）
- *   → AI 开发占位容器（进度展示与聊天室入口由 ai-collab 波次实现）→ 内嵌部署日志面板
+ *   → AI 开发区（AiPanel：本项目进度 + 聊天室入口）→ 内嵌部署日志面板
  * - useRoute().params.id 取 projectId；非法或接口 404（项目不存在）时展示失败态
  * - 错误兜底按 dev-guide 第 10 节：拦截器统一弹错，页面 catch 只做状态处理；静默刷新失败保留旧数据
  */
@@ -30,6 +31,9 @@ const failed = ref(false)
 
 /** 项目名（从目录树推导，仅用于头部展示；失败不影响页面） */
 const projectName = ref("")
+
+/** 目录树中解析到的真实项目名（解析失败为空串，供 AI 区按项目名过滤，避免占位名参与匹配） */
+const aiProjectName = ref("")
 
 /** 钩子列表（listHooksApi 出参） */
 const hooks = ref<HookItem[]>([])
@@ -65,9 +69,12 @@ function loadProjectName() {
   const id = projectId.value
   if (Number.isNaN(id)) return
   projectName.value = ""
+  aiProjectName.value = ""
   getTreeApi()
     .then((res) => {
-      projectName.value = res.projects.find(p => p.id === id)?.name ?? `项目 #${id}`
+      const name = res.projects.find(p => p.id === id)?.name ?? ""
+      aiProjectName.value = name
+      projectName.value = name || `项目 #${id}`
     })
     .catch(() => {
       projectName.value = `项目 #${id}`
@@ -182,11 +189,8 @@ function onHookChanged() {
         </el-row>
         <el-empty v-else description="暂无钩子，请先创建 CD 钩子" />
 
-        <!-- AI 开发：占位容器，进度展示与聊天室入口由 ai-collab 波次实现 -->
-        <div class="section-header ai-header">
-          <span class="section-title">AI 开发</span>
-        </div>
-        <el-empty description="AI 协作开发功能建设中，敬请期待" />
+        <!-- AI 开发：本项目进度展示 + 聊天室入口（接口不可用时只影响本区） -->
+        <AiPanel class="ai-section" :project="aiProjectName" />
 
         <!-- 内嵌部署日志面板（#38 组件，执行进度在面板查看） -->
         <div class="section-header log-header">
@@ -228,7 +232,7 @@ function onHookChanged() {
   font-size: 15px;
   font-weight: 600;
 }
-.ai-header,
+.ai-section,
 .log-header {
   margin-top: 24px;
 }
