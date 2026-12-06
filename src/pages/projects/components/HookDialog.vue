@@ -2,6 +2,7 @@
 import type { CreateHookRequestData, HookItem, UpdateHookRequestData } from "@@/apis/cd/type"
 import type { FormInstance, FormRules } from "element-plus"
 import { createHookApi, updateHookApi } from "@@/apis/cd"
+import { useDevice } from "@@/composables/useDevice"
 
 /**
  * 创建/编辑钩子弹窗（项目详情页 #40 的页面私有子组件，不建路由）
@@ -10,6 +11,8 @@ import { createHookApi, updateHookApi } from "@@/apis/cd"
  *   文本框 placeholder 给出模板；后端按 schema 校验，类型不符 400 由拦截器弹 detail）
  * - 编辑模式回显现有值；config_extra 提交空串=清空扩展配置
  * - 提交成功后 emit("success")，由详情页刷新钩子列表
+ * - 移动端（<992px，useDevice().isMobile）：弹窗全屏、标签置顶、YAML 多行等宽输入、底部按钮等分全宽；
+ *   桌面端保持 560px 居中弹窗与右对齐标签
  */
 
 interface Props {
@@ -30,6 +33,9 @@ const emit = defineEmits<{
 
 /** 弹窗可见性（v-model） */
 const visible = defineModel<boolean>({ required: true })
+
+/** 设备判定：移动端全屏弹窗 + 标签置顶，桌面端保持原样 */
+const { isMobile } = useDevice()
 
 const isEdit = computed(() => props.mode === "edit")
 
@@ -116,8 +122,22 @@ async function onSubmit() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="title" width="560px" destroy-on-close>
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
+  <el-dialog
+    v-model="visible"
+    :title="title"
+    :width="isMobile ? '100%' : '560px'"
+    :fullscreen="isMobile"
+    :close-on-click-modal="false"
+    destroy-on-close
+    class="hook-dialog"
+  >
+    <el-form
+      ref="formRef"
+      :model="form"
+      :rules="rules"
+      :label-width="isMobile ? undefined : '100px'"
+      :label-position="isMobile ? 'top' : 'right'"
+    >
       <el-form-item label="服务标识" prop="name">
         <el-input v-model="form.name" placeholder="项目内唯一，如 frontend / backend" maxlength="64" />
       </el-form-item>
@@ -134,7 +154,8 @@ async function onSubmit() {
         <el-input
           v-model="form.config_extra"
           type="textarea"
-          :rows="8"
+          class="yaml-input"
+          :rows="isMobile ? 12 : 8"
           :placeholder="`可选，YAML 格式，仅支持 ports/env/health_check/restart：\n${CONFIG_EXTRA_PLACEHOLDER}`"
         />
         <div class="config-tip">
@@ -143,12 +164,14 @@ async function onSubmit() {
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">
-        取消
-      </el-button>
-      <el-button type="primary" :loading="submitting" @click="onSubmit">
-        确定
-      </el-button>
+      <div class="dialog-footer">
+        <el-button @click="visible = false">
+          取消
+        </el-button>
+        <el-button type="primary" :loading="submitting" @click="onSubmit">
+          确定
+        </el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
@@ -159,5 +182,46 @@ async function onSubmit() {
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-secondary);
+}
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+
+  .el-button {
+    margin-left: 0;
+  }
+}
+
+// 全屏弹窗（移动端）：头部与底部固定，仅表单主体滚动，底部按钮始终可见
+:global(.hook-dialog.is-fullscreen) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+:global(.hook-dialog.is-fullscreen .el-dialog__header),
+:global(.hook-dialog.is-fullscreen .el-dialog__footer) {
+  flex-shrink: 0;
+}
+:global(.hook-dialog.is-fullscreen .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+// 移动端（<992px）：底部按钮等分全宽（触摸目标 ≥44px），YAML 扩展项等宽多行
+@media (max-width: 991px) {
+  .dialog-footer {
+    .el-button {
+      flex: 1;
+      min-height: 44px;
+    }
+  }
+  .yaml-input :deep(.el-textarea__inner) {
+    min-height: 200px;
+    font-family: Consolas, Monaco, "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.6;
+  }
 }
 </style>
