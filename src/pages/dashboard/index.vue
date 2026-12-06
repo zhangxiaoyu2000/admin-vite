@@ -2,6 +2,8 @@
 import type { HealthResponseData } from "@@/apis/monitor/type"
 import { healthApi } from "@@/apis/monitor"
 import { useUserStore } from "@/pinia/stores/user"
+import CollabPanel from "./components/collab/CollabPanel.vue"
+import ProgressCards from "./components/collab/ProgressCards.vue"
 
 const userStore = useUserStore()
 
@@ -37,95 +39,167 @@ const entries = computed(() => {
 })
 
 const router = useRouter()
+const route = useRoute()
+
+type DashboardTab = "monitor" | "collab"
+
+function normalizeTab(value: unknown): DashboardTab {
+  return value === "collab" ? "collab" : "monitor"
+}
+
+/** 当前页签与 URL ?tab= 双向绑定，刷新后保持；不新增路由 */
+const activeTab = ref<DashboardTab>(normalizeTab(route.query.tab))
+
+/** URL ?project= 预选项目（项目详情页 AI 区跳转时携带） */
+const projectQuery = computed(() => (typeof route.query.project === "string" ? route.query.project : undefined))
+
+/** 只替换本页需要的 query，保留其他参数；空值删除避免残留 ?project= */
+function replaceQuery(patch: Record<string, string | undefined>) {
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query)) {
+    if (typeof value === "string") query[key] = value
+  }
+  for (const [key, value] of Object.entries(patch)) {
+    if (value) query[key] = value
+    else delete query[key]
+  }
+  router.replace({ query })
+}
+
+function handleTabChange(name: string | number) {
+  activeTab.value = normalizeTab(name)
+  replaceQuery({ tab: activeTab.value })
+}
+
+function handleProjectSelect(project: string) {
+  replaceQuery({ tab: "collab", project })
+}
+
+function handleProjectChange(project: string | undefined) {
+  replaceQuery({ tab: "collab", project })
+}
+
+// 浏览器前进/后退或外部跳转改动 query 时同步页签
+watch(() => route.query.tab, (value) => {
+  activeTab.value = normalizeTab(value)
+})
 
 onMounted(() => loadHealth())
 </script>
 
 <template>
   <div class="app-container">
-    <el-row :gutter="16">
-      <el-col :xs="24" :md="16">
-        <el-card shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span>欢迎，{{ userStore.username || "用户" }}</span>
-              <el-button size="small" :loading="healthLoading" @click="loadHealth">
-                刷新健康状态
-              </el-button>
-            </div>
-          </template>
+    <el-tabs v-model="activeTab" class="dashboard-tabs" @tab-change="handleTabChange">
+      <el-tab-pane label="监控" name="monitor">
+        <el-row :gutter="16">
+          <el-col :xs="24" :md="16">
+            <el-card shadow="never">
+              <template #header>
+                <div class="card-header">
+                  <span>欢迎，{{ userStore.username || "用户" }}</span>
+                  <el-button size="small" :loading="healthLoading" @click="loadHealth">
+                    刷新健康状态
+                  </el-button>
+                </div>
+              </template>
 
-          <div v-if="health" class="health">
-            <el-tag :type="health.status === 'ok' ? 'success' : 'danger'" size="large">
-              服务 {{ health.status }}
-            </el-tag>
-            <el-tag type="info">
-              v{{ health.version }}
-            </el-tag>
-            <el-tag :type="health.database_ok ? 'success' : 'danger'">
-              数据库 {{ health.database_ok ? "正常" : "异常" }}
-            </el-tag>
-            <el-tag :type="health.collect_script_ok ? 'success' : 'danger'">
-              采集脚本 {{ health.collect_script_ok ? "就绪" : "缺失" }}
-            </el-tag>
-            <el-tag :type="health.monitor_running ? 'success' : 'info'">
-              监控引擎 {{ health.monitor_running ? "运行中" : "已停止" }}
-            </el-tag>
-            <el-tag type="info">
-              SSE 订阅者 {{ health.sse_subscribers }}
-            </el-tag>
-            <div class="health-time">
-              检查时间 {{ health.timestamp }}
-            </div>
-          </div>
-          <el-empty v-else :image-size="60" description="健康检查暂不可用" />
-        </el-card>
-
-        <el-card shadow="never" class="mt16">
-          <template #header>
-            <span>快捷入口</span>
-          </template>
-          <el-row :gutter="12">
-            <el-col v-for="item in entries" :key="item.path" :xs="12" :md="6">
-              <div class="entry" @click="router.push(item.path)">
-                <el-tag :type="item.type" size="large">
-                  {{ item.title }}
+              <div v-if="health" class="health">
+                <el-tag :type="health.status === 'ok' ? 'success' : 'danger'" size="large">
+                  服务 {{ health.status }}
                 </el-tag>
-                <div class="entry-desc">
-                  {{ item.desc }}
+                <el-tag type="info">
+                  v{{ health.version }}
+                </el-tag>
+                <el-tag :type="health.database_ok ? 'success' : 'danger'">
+                  数据库 {{ health.database_ok ? "正常" : "异常" }}
+                </el-tag>
+                <el-tag :type="health.collect_script_ok ? 'success' : 'danger'">
+                  采集脚本 {{ health.collect_script_ok ? "就绪" : "缺失" }}
+                </el-tag>
+                <el-tag :type="health.monitor_running ? 'success' : 'info'">
+                  监控引擎 {{ health.monitor_running ? "运行中" : "已停止" }}
+                </el-tag>
+                <el-tag type="info">
+                  SSE 订阅者 {{ health.sse_subscribers }}
+                </el-tag>
+                <div class="health-time">
+                  检查时间 {{ health.timestamp }}
                 </div>
               </div>
+              <el-empty v-else :image-size="60" description="健康检查暂不可用" />
+            </el-card>
+
+            <el-card shadow="never" class="mt16">
+              <template #header>
+                <span>快捷入口</span>
+              </template>
+              <el-row :gutter="12">
+                <el-col v-for="item in entries" :key="item.path" :xs="12" :md="6">
+                  <div class="entry" @click="router.push(item.path)">
+                    <el-tag :type="item.type" size="large">
+                      {{ item.title }}
+                    </el-tag>
+                    <div class="entry-desc">
+                      {{ item.desc }}
+                    </div>
+                  </div>
+                </el-col>
+              </el-row>
+            </el-card>
+          </el-col>
+
+          <el-col :xs="24" :md="8">
+            <el-card shadow="never">
+              <template #header>
+                <span>账号信息</span>
+              </template>
+              <el-descriptions :column="1" size="small" border>
+                <el-descriptions-item label="用户名">
+                  {{ userStore.username }}
+                </el-descriptions-item>
+                <el-descriptions-item label="角色">
+                  <el-tag v-for="r in userStore.roles" :key="r" size="small" class="mr8">
+                    {{ r }}
+                  </el-tag>
+                </el-descriptions-item>
+                <el-descriptions-item label="权限">
+                  <el-tag v-for="p in userStore.permissions" :key="p" size="small" type="info" class="mr8">
+                    {{ p }}
+                  </el-tag>
+                </el-descriptions-item>
+              </el-descriptions>
+              <div class="tips">
+                数据每 5 秒经 SSE 推送（无拉取接口）；告警可通过右上角消息中心查看。
+              </div>
+            </el-card>
+          </el-col>
+        </el-row>
+      </el-tab-pane>
+
+      <el-tab-pane label="进度与对话" name="collab">
+        <!-- 只在切到该页签时挂载，避免未看对话时建立 WS 连接 -->
+        <div v-if="activeTab === 'collab'" class="collab-layout">
+          <el-row :gutter="16">
+            <el-col :xs="24" :lg="7">
+              <el-card shadow="never" class="progress-card">
+                <template #header>
+                  <div class="progress-head">
+                    <span>项目进度</span>
+                    <span class="progress-hint">点击卡片按项目筛选会话</span>
+                  </div>
+                </template>
+                <div class="progress-side">
+                  <ProgressCards @project-select="handleProjectSelect" />
+                </div>
+              </el-card>
+            </el-col>
+            <el-col :xs="24" :lg="17">
+              <CollabPanel class="collab-area" :project="projectQuery" @project-change="handleProjectChange" />
             </el-col>
           </el-row>
-        </el-card>
-      </el-col>
-
-      <el-col :xs="24" :md="8">
-        <el-card shadow="never">
-          <template #header>
-            <span>账号信息</span>
-          </template>
-          <el-descriptions :column="1" size="small" border>
-            <el-descriptions-item label="用户名">
-              {{ userStore.username }}
-            </el-descriptions-item>
-            <el-descriptions-item label="角色">
-              <el-tag v-for="r in userStore.roles" :key="r" size="small" class="mr8">
-                {{ r }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="权限">
-              <el-tag v-for="p in userStore.permissions" :key="p" size="small" type="info" class="mr8">
-                {{ p }}
-              </el-tag>
-            </el-descriptions-item>
-          </el-descriptions>
-          <div class="tips">
-            数据每 5 秒经 SSE 推送（无拉取接口）；告警可通过右上角消息中心查看。
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -175,5 +249,54 @@ onMounted(() => loadHealth())
   font-size: 12px;
   color: var(--el-text-color-secondary);
   line-height: 1.6;
+}
+.dashboard-tabs {
+  :deep(.el-tabs__header) {
+    margin-bottom: 16px;
+  }
+}
+.collab-area {
+  height: calc(100vh - 260px);
+}
+.progress-card {
+  height: calc(100vh - 260px);
+  :deep(.el-card__body) {
+    height: calc(100% - 57px);
+    padding: 12px;
+  }
+}
+.progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  .progress-hint {
+    font-size: 12px;
+    font-weight: normal;
+    color: var(--el-text-color-secondary);
+  }
+}
+.progress-side {
+  height: 100%;
+  overflow-y: auto;
+  // 左侧栏较窄：强制进度卡片单列展示，避免内嵌栅格挤压
+  :deep(.el-col) {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 1200px) {
+  .collab-area,
+  .progress-card {
+    height: auto;
+  }
+  .progress-card :deep(.el-card__body) {
+    height: auto;
+  }
+  .progress-side {
+    max-height: 420px;
+  }
 }
 </style>
