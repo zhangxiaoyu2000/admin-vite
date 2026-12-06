@@ -1,4 +1,11 @@
 <script lang="ts" setup>
+/**
+ * 登录页
+ * 入口：/login（未登录访问受保护页面时由路由守卫重定向至此）
+ * 桌面端：居中卡片 + Owl 装饰（密码框聚焦时捂眼），保持原有视觉与交互
+ * 移动端（<992px）：隐藏 Owl，表单全宽并留安全边距，输入框/按钮触摸高度 ≥44px，
+ *                  容器按动态视口高度（dvh）滚动，避免软键盘弹出时页面跳动
+ */
 import type { FormRules } from "element-plus"
 import type { LoginRequestData } from "./apis/type"
 import ThemeSwitch from "@@/components/ThemeSwitch/index.vue"
@@ -138,6 +145,59 @@ function handleLogin() {
       .el-button {
         width: 100%;
         margin-top: 10px;
+      }
+    }
+  }
+  // 移动端：断点与 useResize 一致（<992px），桌面端不受影响
+  @media (max-width: 991px) {
+    // 用动态视口高度而非 100vh：地址栏/软键盘导致视口变化时不会硬撑出跳动
+    height: 100%;
+    height: 100dvh;
+    min-height: 100dvh;
+    justify-content: flex-start;
+    padding: 72px 20px 32px;
+    padding: calc(env(safe-area-inset-top, 0px) + 72px) max(20px, env(safe-area-inset-right, 0px))
+      calc(env(safe-area-inset-bottom, 0px) + 32px) max(20px, env(safe-area-inset-left, 0px));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scroll-padding-bottom: 24px;
+    .theme-switch {
+      top: calc(env(safe-area-inset-top) + 12px);
+      right: 16px;
+    }
+    // 装饰图形会挤压/遮挡小屏表单，移动端直接隐藏
+    .owl {
+      display: none;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 100%;
+      border-radius: 16px;
+      .content {
+        padding: 28px 20px 24px;
+        :deep(.el-form-item) {
+          margin-bottom: 22px;
+          // 聚焦时滚动到可见区域，避免被软键盘遮挡
+          scroll-margin-bottom: 24px;
+        }
+        // 触摸目标 ≥44px
+        :deep(.el-input) {
+          height: 46px;
+        }
+        :deep(.el-input__wrapper) {
+          min-height: 46px;
+        }
+        // 16px 可避免 iOS 聚焦时自动放大页面（表现为页面跳动）
+        :deep(.el-input__inner) {
+          font-size: 16px;
+        }
+        .el-button {
+          min-height: 46px;
+          margin-top: 14px;
+          font-size: 16px;
+        }
       }
     }
   }
