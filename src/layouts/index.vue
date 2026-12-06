@@ -4,7 +4,7 @@ import { useLayoutMode } from "@@/composables/useLayoutMode"
 import { useWatermark } from "@@/composables/useWatermark"
 import { getCssVar, setCssVar } from "@@/utils/css"
 import { useSettingsStore } from "@/pinia/stores/settings"
-import { RightPanel, Settings } from "./components"
+import { Assistant, RightPanel, Settings } from "./components"
 import { useResize } from "./composables/useResize"
 import LeftMode from "./modes/LeftMode.vue"
 import LeftTopMode from "./modes/LeftTopMode.vue"
@@ -53,5 +53,7 @@ watchEffect(() => {
     <RightPanel v-if="showSettings">
       <Settings />
     </RightPanel>
+    <!-- 全局悬浮 AI 助手（与 RightPanel 平级，三种布局模式与移动端共用同一实例） -->
+    <Assistant />
   </div>
 </template>

@@ -1,0 +1,21 @@
+# Git 与 CI
+.git
+.github
+.gitignore
+
+# 本地工作区文件
+.ai-runs
+.local
+.opencode
+.husky
+AGENTS.md
+*.md
+
+# 依赖与构建产物
+node_modules
+dist
+
+# IDE 与临时文件
+.idea
+.vscode
+*.log

@@ -4,6 +4,8 @@ interface ImportMetaEnv {
   readonly VITE_BASE_URL: string
   readonly VITE_ROUTER_HISTORY: "hash" | "html5"
   readonly VITE_PUBLIC_PATH: string
+  /** mock 开关（"true" 时接口与 SSE 发往本地 mock 地址） */
+  readonly VITE_USE_MOCK: string
 }
 
 interface ImportMeta {

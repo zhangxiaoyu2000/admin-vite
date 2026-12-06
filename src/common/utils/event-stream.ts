@@ -3,11 +3,11 @@ import { getToken } from "@@/utils/local-storage"
 /**
  * SSE 事件流封装
  * - EventSource 无法设置 Authorization 头，按后端约定使用 `?token=` 携带 JWT
- * - 事件类型与后端约定：connected / status / heartbeat / alert / system
+ * - 事件类型与后端约定：connected / status / heartbeat / alert / system / progress
  * - 断线自动重连（EventSource 自带重连 + CLOSED 后的兜底重连）
  */
 
-export type SseEventName = "connected" | "status" | "heartbeat" | "alert" | "system"
+export type SseEventName = "connected" | "status" | "heartbeat" | "alert" | "system" | "progress"
 
 export interface EventStreamHandlers {
   onEvent?: (event: SseEventName, data: any) => void
@@ -15,10 +15,10 @@ export interface EventStreamHandlers {
   onStatusChange?: (connected: boolean) => void
 }
 
-const EVENT_NAMES: SseEventName[] = ["connected", "status", "heartbeat", "alert", "system"]
+const EVENT_NAMES: SseEventName[] = ["connected", "status", "heartbeat", "alert", "system", "progress"]
 
-/** 基础地址：生产同源留空，开发指向 FastAPI */
-const BASE_URL = import.meta.env.VITE_BASE_URL || ""
+/** 基础地址：mock 开关置 true 时发往本地 mock 服务，否则生产同源留空、开发指向 FastAPI */
+const BASE_URL = import.meta.env.VITE_USE_MOCK === "true" ? "http://127.0.0.1:8001" : import.meta.env.VITE_BASE_URL || ""
 
 /** 兜底重连间隔（毫秒），指数递增上限 15 秒 */
 const RECONNECT_BASE_MS = 3000

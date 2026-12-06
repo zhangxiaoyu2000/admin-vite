@@ -71,6 +71,26 @@ export const constantRoutes: RouteRecordRaw[] = [
           hidden: true,
           elIcon: "Bell"
         }
+      },
+      {
+        // 消息详情：隐藏页面，仅从消息中心/消息下拉进入，不在侧栏展示
+        path: "message/:id",
+        component: () => import("@/pages/message/detail.vue"),
+        name: "MessageDetail",
+        meta: {
+          title: "消息详情",
+          hidden: true
+        }
+      },
+      {
+        // 项目详情（CD 面板）：隐藏页面，仅从项目目录页点击项目进入，不在侧栏展示
+        path: "projects/:id",
+        component: () => import("@/pages/projects/detail.vue"),
+        name: "ProjectDetail",
+        meta: {
+          title: "项目详情",
+          hidden: true
+        }
       }
     ]
   }
@@ -79,7 +99,7 @@ export const constantRoutes: RouteRecordRaw[] = [
 /**
  * @name 动态路由
  * @description 用来放置有权限 (roles / permissions 属性) 的路由
- * @description 权限标识对应 JWT 中的 perms：status / analyze / events / config（admin 天然全权限）
+ * @description 权限标识对应契约 v2 权限点：status / config / settings 等（admin 天然全权限）
  * @description 必须带有唯一的 Name 属性
  */
 export const dynamicRoutes: RouteRecordRaw[] = [
@@ -104,45 +124,13 @@ export const dynamicRoutes: RouteRecordRaw[] = [
           permissions: ["status"],
           keepAlive: true
         }
-      },
-      {
-        path: "analyze",
-        component: () => import("@/pages/monitor/analyze/index.vue"),
-        name: "AiAnalyze",
-        meta: {
-          title: "AI 智能分析",
-          permissions: ["analyze"]
-        }
-      }
-    ]
-  },
-  {
-    path: "/app",
-    component: Layouts,
-    redirect: "/app/releases",
-    name: "AppPublish",
-    meta: {
-      title: "应用发布",
-      elIcon: "UploadFilled",
-      alwaysShow: true,
-      permissions: ["config"]
-    },
-    children: [
-      {
-        path: "releases",
-        component: () => import("@/pages/app/releases/index.vue"),
-        name: "AppReleases",
-        meta: {
-          title: "版本管理",
-          permissions: ["config"]
-        }
       }
     ]
   },
   {
     path: "/system",
     component: Layouts,
-    redirect: "/system/users",
+    redirect: "/system/user-mgmt",
     name: "System",
     meta: {
       title: "系统管理",
@@ -152,30 +140,51 @@ export const dynamicRoutes: RouteRecordRaw[] = [
     },
     children: [
       {
-        path: "users",
-        component: () => import("@/pages/system/users/index.vue"),
-        name: "SystemUsers",
+        path: "user-mgmt",
+        component: () => import("@/pages/system/user-mgmt/index.vue"),
+        name: "SystemUserMgmt",
         meta: {
-          title: "用户与角色",
+          title: "用户管理",
           permissions: ["config"]
         }
       },
       {
-        path: "config",
-        component: () => import("@/pages/system/config/index.vue"),
-        name: "SystemConfig",
+        path: "role-mgmt",
+        component: () => import("@/pages/system/role-mgmt/index.vue"),
+        name: "SystemRoleMgmt",
         meta: {
-          title: "运行配置",
+          title: "角色管理",
           permissions: ["config"]
         }
       },
       {
-        path: "blacklist",
-        component: () => import("@/pages/system/blacklist/index.vue"),
-        name: "SystemBlacklist",
+        path: "perm-mgmt",
+        component: () => import("@/pages/system/perm-mgmt/index.vue"),
+        name: "SystemPermMgmt",
         meta: {
-          title: "IP 黑名单",
+          title: "权限管理",
           permissions: ["config"]
+        }
+      }
+    ]
+  },
+  {
+    path: "/settings",
+    component: Layouts,
+    name: "Settings",
+    meta: {
+      title: "系统设置",
+      elIcon: "Tools",
+      permissions: ["settings"]
+    },
+    children: [
+      {
+        path: "",
+        component: () => import("@/pages/settings/index.vue"),
+        name: "SettingsIndex",
+        meta: {
+          title: "系统设置",
+          permissions: ["settings"]
         }
       }
     ]
