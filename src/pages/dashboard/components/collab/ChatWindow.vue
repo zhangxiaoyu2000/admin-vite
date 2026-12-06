@@ -12,7 +12,9 @@ import MarkdownContent from "./MarkdownContent.vue"
  * - 帧处理：message/question/summary 落消息；typing 显示输入中；peer_joined/peer_offline 切换等待接入；
  *   error 4002/4003/4004 终止重连并提示（4004 = 被新窗口顶替）
  * - 断线重连：退避重连，连上后按 after_id 增量补拉并按 id/内容签名去重
- * - 失败态：历史加载失败可重试；连接断开显示重连提示；发送失败的消息可重试或删除
+ * - 发送：ws.send 成功即标记已发送，用 REST 历史对账移除待确认气泡（后端不回显发送方也不误判失败）；
+ *   只有 send 抛错才标记失败并允许重试/删除
+ * - 失败态：历史加载失败可重试且不隐藏已收到消息；连接断开显示重连提示
  * - closed 会话只读：只看历史不可发送；关闭按钮对 open 会话展示，非创建者由后端 403 兜底
  */
 
@@ -41,11 +43,13 @@ interface ChatFrame {
   message?: string
 }
 
-/** 本地待确认消息（WS 发出后等待服务端回显） */
+/** 本地待确认消息：sending=写入中，sent=已发出待对账，failed=仅 ws.send 抛错 */
 interface PendingMessage {
   tempId: number
   content: string
-  status: "sending" | "failed"
+  status: "sending" | "sent" | "failed"
+  /** 发送前的最大消息 id，对账时用于排除历史中同内容的旧消息 */
+  baseId: number
 }
 
 type ConnectionState = "idle" | "connecting" | "open" | "closed" | "error"
@@ -73,15 +77,17 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 let typingTimer: ReturnType<typeof setTimeout> | null = null
 let activityTimer: ReturnType<typeof setTimeout> | null = null
+let reconcileTimer: ReturnType<typeof setTimeout> | null = null
 let reconnectAttempts = 0
 let manualClosed = false
 let terminalError = false
+let reconciling = false
 let activeChatId: number | null = null
 let localSeq = 0
 let pendingSeq = 0
 
-/** 待确认消息的发送超时定时器（超时未回显则标记失败） */
-const pendingTimers = new Map<number, ReturnType<typeof setTimeout>>()
+/** 发送成功后的对账延迟：给后端落库留出时间，同时合并多次发送只请求一次 */
+const RECONCILE_DELAY = 800
 
 // #region 展示辅助
 function roleLabel(role: AiChatMessageRole) {
@@ -139,7 +145,7 @@ function signatureOf(message: AiChatMessageItem) {
   return `${message.role}|${message.kind}|${message.content}|${message.created_at || ""}`
 }
 
-/** 按 id（有则用）与内容签名双重去重，避免 WS 回显 / REST 补拉重复 */
+/** 按 id（有则用）与内容签名双重去重，避免 WS 回显 / REST 补拉重复；正 id 按升序归位 */
 function mergeMessages(rows: AiChatMessageItem[]) {
   const seenIds = new Set(messages.value.filter(item => item.id > 0).map(item => item.id))
   const seenSignatures = new Set(messages.value.map(signatureOf))
@@ -153,7 +159,15 @@ function mergeMessages(rows: AiChatMessageItem[]) {
     seenSignatures.add(signature)
     changed = true
   }
-  if (changed) scrollToBottom()
+  if (!changed) return
+  // 历史后到时实时帧可能先入列，正 id 重新按升序排列；无 id 的本地帧保持原插入顺序排在末尾
+  messages.value.sort((a, b) => {
+    if (a.id <= 0 && b.id <= 0) return 0
+    if (a.id <= 0) return 1
+    if (b.id <= 0) return -1
+    return a.id - b.id
+  })
+  scrollToBottom()
 }
 
 /** 增量补拉能拿到的最大消息 id */
@@ -175,20 +189,16 @@ function frameToMessage(frame: ChatFrame): AiChatMessageItem {
   }
 }
 
-/** 服务端回显用户消息后，移除对应「发送中」气泡 */
+/** 收到 role=user 回显时移除对应待确认气泡（sending/sent 都算未对账完成） */
 function acknowledgePending(content: string) {
-  const index = pending.value.findIndex(item => item.status === "sending" && item.content === content)
+  const index = pending.value.findIndex(item => item.status !== "failed" && item.content === content)
   if (index === -1) return
-  const [removed] = pending.value.splice(index, 1)
-  const timer = pendingTimers.get(removed.tempId)
-  if (timer) {
-    clearTimeout(timer)
-    pendingTimers.delete(removed.tempId)
-  }
+  pending.value.splice(index, 1)
 }
 // #endregion
 
 // #region 历史消息
+/** 历史加载：与实时消息去重合并（不覆盖），失败只置 failed 提示，保留已收到的帧 */
 async function loadMessages() {
   const chatId = props.chat.id
   loading.value = true
@@ -196,14 +206,10 @@ async function loadMessages() {
   try {
     const rows = await listAiChatMessagesApi(chatId)
     if (activeChatId !== chatId) return
-    messages.value = [...rows]
-    scrollToBottom()
+    mergeMessages(rows)
   } catch {
-    // 拦截器已统一提示；这里只记录失败态
-    if (activeChatId === chatId) {
-      messages.value = []
-      failed.value = true
-    }
+    // 拦截器已统一提示；失败提示与已收到消息并存，不隐藏实时帧
+    if (activeChatId === chatId) failed.value = true
   } finally {
     if (activeChatId === chatId) loading.value = false
   }
@@ -217,8 +223,59 @@ async function supplementMessages() {
     const rows = await listAiChatMessagesApi(chatId, afterId > 0 ? { after_id: afterId } : undefined)
     if (activeChatId !== chatId) return
     mergeMessages(rows)
+    reconcilePendingWithRows(rows)
   } catch {
     // 补拉失败不打断实时连接；下一次重连会再次补拉
+  }
+}
+
+/** 已发送待对账消息中最小的发送前 id（对账起点，避免漏掉自己的消息） */
+function oldestPendingBaseId() {
+  const ids = pending.value.filter(item => item.status === "sent").map(item => item.baseId)
+  return ids.length ? Math.min(...ids) : 0
+}
+
+/** 合并短延迟内的多次发送/重连，只做一次 REST 对账 */
+function scheduleReconcile() {
+  if (reconcileTimer) return
+  reconcileTimer = setTimeout(() => {
+    reconcileTimer = null
+    reconcilePending()
+  }, RECONCILE_DELAY)
+}
+
+/** 用 REST 历史对账已发送消息：后端不回显发送方时也能移除待确认气泡 */
+async function reconcilePending() {
+  if (!pending.value.some(item => item.status === "sent")) return
+  if (reconciling) {
+    scheduleReconcile()
+    return
+  }
+  const chatId = props.chat.id
+  const afterId = Math.min(maxMessageId(), oldestPendingBaseId())
+  reconciling = true
+  try {
+    const rows = await listAiChatMessagesApi(chatId, afterId > 0 ? { after_id: afterId } : undefined)
+    if (activeChatId !== chatId) return
+    mergeMessages(rows)
+    reconcilePendingWithRows(rows)
+  } catch {
+    // 对账失败保持「已发送，等待同步」，下次发送/重连再对账，不误判失败
+  } finally {
+    reconciling = false
+  }
+}
+
+/** 历史中存在 id 大于发送前基线且内容相同的用户消息，说明已落库 */
+function reconcilePendingWithRows(rows: AiChatMessageItem[]) {
+  for (const item of [...pending.value]) {
+    if (item.status !== "sent") continue
+    const persisted = rows.some(row =>
+      row.role === "user"
+      && row.content === item.content
+      && (row.id <= 0 || row.id > item.baseId)
+    )
+    if (persisted) removePending(item)
   }
 }
 // #endregion
@@ -300,6 +357,8 @@ function connectSocket() {
     startHeartbeat()
     // 初次连接与重连都补拉一次，覆盖 REST 与 WS 之间的时间窗
     supplementMessages()
+    // 重连后把断线前「已发送」的消息与历史对账
+    if (pending.value.some(item => item.status === "sent")) scheduleReconcile()
   }
   ws.onmessage = (event: MessageEvent) => {
     if (typeof event.data === "string") handleFrame(event.data)
@@ -410,13 +469,16 @@ function applyClosed() {
 // #endregion
 
 // #region 发送与关闭
-function setPendingTimeout(pendingId: number) {
-  const timer = setTimeout(() => {
-    const item = pending.value.find(row => row.tempId === pendingId)
-    if (item) item.status = "failed"
-    pendingTimers.delete(pendingId)
-  }, 10000)
-  pendingTimers.set(pendingId, timer)
+/** 真正写 WS：成功标记 sent 并安排 REST 对账；只有 send 抛错才标记 failed */
+function deliverPending(item: PendingMessage) {
+  try {
+    socket!.send(JSON.stringify({ type: "message", content: item.content }))
+    item.status = "sent"
+    scheduleReconcile()
+  } catch {
+    item.status = "failed"
+  }
+  scrollToBottom()
 }
 
 function send(content: string) {
@@ -427,11 +489,14 @@ function send(content: string) {
     return false
   }
   pendingSeq += 1
-  const item: PendingMessage = { tempId: pendingSeq, content: text, status: "sending" }
+  const item: PendingMessage = {
+    tempId: pendingSeq,
+    content: text,
+    status: "sending",
+    baseId: maxMessageId()
+  }
   pending.value.push(item)
-  socket.send(JSON.stringify({ type: "message", content: text }))
-  setPendingTimeout(item.tempId)
-  scrollToBottom()
+  deliverPending(item)
   return true
 }
 
@@ -446,26 +511,21 @@ function sendOption(message: AiChatMessageItem, option: string) {
   }
 }
 
+/** 仅失败消息允许重试；成功发送过的不重复发，避免后端收到重复内容 */
 function retryPending(item: PendingMessage) {
+  if (item.status !== "failed") return
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     ElMessage.warning("聊天连接未建立，请等待重连后再重试")
     return
   }
   item.status = "sending"
-  const timer = pendingTimers.get(item.tempId)
-  if (timer) clearTimeout(timer)
-  socket.send(JSON.stringify({ type: "message", content: item.content }))
-  setPendingTimeout(item.tempId)
+  item.baseId = maxMessageId()
+  deliverPending(item)
 }
 
 function removePending(item: PendingMessage) {
   const index = pending.value.findIndex(row => row.tempId === item.tempId)
   if (index !== -1) pending.value.splice(index, 1)
-  const timer = pendingTimers.get(item.tempId)
-  if (timer) {
-    clearTimeout(timer)
-    pendingTimers.delete(item.tempId)
-  }
 }
 
 async function handleClose() {
@@ -501,8 +561,11 @@ function resetForChat() {
     clearTimeout(activityTimer)
     activityTimer = null
   }
-  pendingTimers.forEach(timer => clearTimeout(timer))
-  pendingTimers.clear()
+  if (reconcileTimer) {
+    clearTimeout(reconcileTimer)
+    reconcileTimer = null
+  }
+  reconciling = false
   messages.value = []
   pending.value = []
   answeredQuestions.value = []
@@ -543,8 +606,10 @@ onBeforeUnmount(() => {
     clearTimeout(activityTimer)
     activityTimer = null
   }
-  pendingTimers.forEach(timer => clearTimeout(timer))
-  pendingTimers.clear()
+  if (reconcileTimer) {
+    clearTimeout(reconcileTimer)
+    reconcileTimer = null
+  }
 })
 // #endregion
 </script>
@@ -597,16 +662,25 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="listRef" class="messages">
-      <el-skeleton v-if="loading" :rows="6" animated />
+      <div v-if="loading" class="loading-hint">
+        正在加载聊天记录…
+      </div>
 
-      <div v-else-if="failed" class="state">
+      <!-- 无任何消息时失败才占整块；有消息/待确认消息时失败提示与内容并存 -->
+      <div v-if="failed && !messages.length && !pending.length" class="state">
         <span class="state-text">聊天记录加载失败</span>
         <el-button size="small" type="primary" @click="loadMessages">
           重试
         </el-button>
       </div>
+      <div v-else-if="failed" class="state state-inline">
+        <span class="state-text">聊天记录加载失败</span>
+        <el-button size="small" text type="primary" @click="loadMessages">
+          重试
+        </el-button>
+      </div>
 
-      <el-empty v-else-if="!messages.length && !pending.length" :image-size="56" description="暂无消息，输入需求开始对话" />
+      <el-empty v-if="!loading && !failed && !messages.length && !pending.length" :image-size="56" description="暂无消息，输入需求开始对话" />
 
       <div
         v-for="message in messages"
@@ -644,7 +718,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 待确认消息：发送中或失败 -->
+      <!-- 待确认消息：发送中 / 已发送待同步 / 发送抛错失败 -->
       <div v-for="item in pending" :key="item.tempId" class="message from-user">
         <div class="avatar">
           我
@@ -655,6 +729,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="meta pending-meta">
             <span v-if="item.status === 'sending'">发送中…</span>
+            <span v-else-if="item.status === 'sent'" class="sent-text">已发送，等待同步</span>
             <template v-else>
               <span class="failed-text">发送失败</span>
               <el-button size="small" text type="primary" @click="retryPending(item)">
@@ -758,6 +833,11 @@ onBeforeUnmount(() => {
     padding: 4px;
     overflow-y: auto;
   }
+  .loading-hint {
+    padding: 2px 4px 8px;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
   .message {
     display: flex;
     gap: 8px;
@@ -826,6 +906,9 @@ onBeforeUnmount(() => {
       .failed-text {
         color: var(--el-color-danger);
       }
+      .sent-text {
+        color: var(--el-text-color-secondary);
+      }
     }
   }
   .state {
@@ -838,6 +921,11 @@ onBeforeUnmount(() => {
       font-size: 13px;
       color: var(--el-text-color-secondary);
     }
+  }
+  .state-inline {
+    flex-direction: row;
+    justify-content: center;
+    padding: 8px 0;
   }
   .typing {
     padding: 6px 12px;
