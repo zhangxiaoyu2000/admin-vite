@@ -4,7 +4,7 @@
  * - 入口：dashboard/index.vue 在 isMobile 时渲染本组件；桌面端仍使用原「监控 / 进度与对话」双页签
  * - 页签：「进度」（默认，进度优先）/「对话」；「对话」页签按需挂载，避免未看对话时建立 WS 连接
  * - 首屏：项目进度卡片单列（复用 collab/ProgressCards，不修改其实现）+「实时监测」入口卡片
- * - 交互：点击进度卡片由宿主切到「对话」页签并选中该项目；项目筛选仍由父组件同步到 URL ?project=
+ * - 交互：点击进度卡片由宿主切到「对话」页签并选中该项目；项目筛选仍由父组件同步到 URL ?projectId=
  * - 复用：对话区直接挂载 collab/CollabPanel（只读复用），移动端单列、随页面滚动
  */
 import { ArrowRight, Odometer } from "@element-plus/icons-vue"
@@ -14,17 +14,17 @@ import ProgressCards from "./collab/ProgressCards.vue"
 const props = defineProps<{
   /** 当前激活页签（父组件与 URL ?tab= 同步） */
   tab: "progress" | "collab"
-  /** 当前项目筛选（来自 URL ?project=，不传=全部项目） */
-  project?: string
+  /** 当前项目筛选 ID（来自 URL ?projectId=，不传=全部项目） */
+  projectId?: number
 }>()
 
 const emit = defineEmits<{
   /** 页签切换（父组件写回 URL，空值删除 ?tab=） */
   tabChange: [tab: "progress" | "collab"]
   /** 点击进度卡片：宿主切到「对话」页签并选中该项目 */
-  projectSelect: [project: string]
+  projectSelect: [projectId: number]
   /** 对话区切换项目筛选（父组件同步到 URL） */
-  projectChange: [project: string | undefined]
+  projectChange: [projectId: number | undefined]
 }>()
 
 const router = useRouter()
@@ -34,12 +34,12 @@ function handleTabChange(name: string | number) {
   emit("tabChange", name === "collab" ? "collab" : "progress")
 }
 
-function handleProjectSelect(project: string) {
-  emit("projectSelect", project)
+function handleProjectSelect(projectId: number) {
+  emit("projectSelect", projectId)
 }
 
-function handleProjectChange(project: string | undefined) {
-  emit("projectChange", project)
+function handleProjectChange(projectId: number | undefined) {
+  emit("projectChange", projectId)
 }
 
 /** 「实时监测」入口：复用既有实时监测页，不新增路由 */
@@ -84,7 +84,7 @@ function openRealtime() {
     <el-tab-pane label="对话" name="collab">
       <!-- 只在切到该页签时挂载，避免未看对话时建立 WS 连接 -->
       <div v-if="props.tab === 'collab'" class="mobile-collab">
-        <CollabPanel :project="props.project" @project-change="handleProjectChange" />
+        <CollabPanel :project-id="props.projectId" @project-change="handleProjectChange" />
       </div>
     </el-tab-pane>
   </el-tabs>

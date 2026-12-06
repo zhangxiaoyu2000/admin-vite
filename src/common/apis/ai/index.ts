@@ -20,6 +20,17 @@ export function progressSummaryApi() {
 }
 // #endregion
 
+// #region AI 项目列表（id 为唯一关联键，name 仅展示）
+/** AI 项目列表（repo 可选，精确匹配项目 repo 的任一 value） */
+export function listAiProjectsApi(repo?: string) {
+  return request<Ai.AiProjectItem[]>({
+    url: "/v1/ai/projects",
+    method: "get",
+    params: repo ? { repo } : undefined
+  })
+}
+// #endregion
+
 // #region 需求分析会话（REST 部分，WS 在聊天室页面内单独实现）
 /** 当前用户的历史会话列表（按项目绑定） */
 export function listAiChatsApi() {

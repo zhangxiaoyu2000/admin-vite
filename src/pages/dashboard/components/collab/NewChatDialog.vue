@@ -1,14 +1,14 @@
 <script lang="ts" setup>
-import type { CreateAiChatResponseData } from "@@/apis/ai/type"
-import { createAiChatApi, progressSummaryApi } from "@@/apis/ai"
-import { getTreeApi } from "@@/apis/cd"
+import type { AiProjectItem, CreateAiChatResponseData } from "@@/apis/ai/type"
+import { createAiChatApi, listAiProjectsApi } from "@@/apis/ai"
 import { useDevice } from "@@/composables/useDevice"
 
 /**
  * 新建需求分析会话弹窗
- * - 入口：会话列表「新建会话」按钮；URL 带 project 时预选该项目
- * - 项目来源：优先项目目录树 GET /v1/cd/tree；失败回退进度摘要 GET /v1/progress/summary 的项目名
- * - 交互：必须选项目（契约要求 project 必填），title 可选，留空由后端按首条消息生成
+ * - 入口：会话列表「新建会话」按钮；URL 带 projectId 时预选该项目
+ * - 项目来源：GET /v1/ai/projects；展示「项目名 + 文件夹路径」区分同名项目
+ * - 关联键：提交 project_id（名称只用于展示，不再按名称关联）
+ * - 交互：必须选项目（契约要求 project_id 必填），title 可选，留空由后端按首条消息生成
  * - 失败态：错误提示由接口拦截器统一处理，本组件只维护提交中的 loading
  * - 移动端（<992px）：弹窗全屏，标签置顶、输入与底部按钮全宽；桌面端仍为 480px 居中弹窗
  */
@@ -16,8 +16,8 @@ import { useDevice } from "@@/composables/useDevice"
 const props = defineProps<{
   /** 弹窗显隐（v-model） */
   modelValue: boolean
-  /** 预选项目（URL ?project= 或当前进度卡片项目） */
-  defaultProject?: string
+  /** 预选项目 ID（URL ?projectId= 或当前进度卡片项目） */
+  defaultProjectId?: number
 }>()
 
 const emit = defineEmits<{
@@ -34,32 +34,41 @@ const visible = computed({
   set: value => emit("update:modelValue", value)
 })
 
-const form = reactive({
-  project: "",
+const form = reactive<{ projectId?: number, title: string }>({
+  projectId: undefined,
   title: ""
 })
 
-/** 项目候选（来自目录树，失败时回退进度摘要） */
-const projectNames = ref<string[]>([])
+/** 项目候选（GET /v1/ai/projects） */
+const projects = ref<AiProjectItem[]>([])
 
 const projectLoading = ref(false)
 
 const creating = ref(false)
 
-/** 拉取项目候选；两个来源都失败时留空，用户仍可手动输入项目名 */
+/** 同名项目靠文件夹路径区分；路径缺失时只显示名称 */
+function projectLabel(item: AiProjectItem) {
+  return item.folder_path ? `${item.name}（${item.folder_path}）` : item.name
+}
+
+/** 预选项目不在候选列表时补一条占位项，避免选择框只显示一个数字 */
+const options = computed<AiProjectItem[]>(() => {
+  const id = form.projectId
+  if (id === undefined || projects.value.some(item => item.id === id)) return projects.value
+  return [
+    { id, name: `项目 #${id}`, folder_path: "", repo: {}, is_private: false, project_type: "" },
+    ...projects.value
+  ]
+})
+
+/** 拉取项目候选；失败时留空并提示重试（不支持手动输入名称，避免按名称关联） */
 async function loadProjects() {
   if (projectLoading.value) return
   projectLoading.value = true
   try {
-    const tree = await getTreeApi()
-    projectNames.value = Array.from(new Set((tree.projects || []).map(item => item.name).filter(Boolean)))
+    projects.value = await listAiProjectsApi()
   } catch {
-    try {
-      const summary = await progressSummaryApi()
-      projectNames.value = Array.from(new Set(summary.map(item => item.project).filter(Boolean)))
-    } catch {
-      projectNames.value = []
-    }
+    projects.value = []
   } finally {
     projectLoading.value = false
   }
@@ -67,20 +76,20 @@ async function loadProjects() {
 
 watch(visible, (opened) => {
   if (!opened) return
-  form.project = props.defaultProject || ""
+  form.projectId = props.defaultProjectId
   form.title = ""
-  if (!projectNames.value.length) loadProjects()
+  if (!projects.value.length) loadProjects()
 })
 
 async function handleSubmit() {
-  const project = form.project.trim()
-  if (!project) {
+  const projectId = form.projectId
+  if (projectId === undefined) {
     ElMessage.warning("请选择项目")
     return
   }
   creating.value = true
   try {
-    const chat = await createAiChatApi({ project, title: form.title.trim() || undefined })
+    const chat = await createAiChatApi({ project_id: projectId, title: form.title.trim() || undefined })
     emit("created", chat)
     visible.value = false
   } catch {
@@ -108,18 +117,17 @@ async function handleSubmit() {
       >
         <el-form-item label="项目" required>
           <el-select
-            v-model="form.project"
+            v-model="form.projectId"
             class="full-width"
             filterable
-            allow-create
             default-first-option
             :loading="projectLoading"
-            placeholder="选择或输入项目名"
+            placeholder="选择项目"
           >
-            <el-option v-for="name in projectNames" :key="name" :label="name" :value="name" />
+            <el-option v-for="item in options" :key="item.id" :label="projectLabel(item)" :value="item.id" />
           </el-select>
-          <div v-if="!projectLoading && !projectNames.length" class="hint">
-            未获取到项目列表，可直接输入项目名（需与项目目录中的项目一致）
+          <div v-if="!projectLoading && !projects.length" class="hint">
+            未获取到项目列表，请稍后重试（会话按项目 ID 关联，不支持手动输入项目名）
           </div>
         </el-form-item>
         <el-form-item label="标题">

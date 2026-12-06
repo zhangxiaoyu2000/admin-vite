@@ -681,8 +681,8 @@ onBeforeUnmount(() => {
             <span>会话列表</span>
           </button>
           <span class="title" :title="chat.title">{{ chat.title || `会话 #${chat.id}` }}</span>
-          <el-tag size="small" type="info" :title="chat.project">
-            {{ chat.project }}
+          <el-tag size="small" type="info" :title="chat.project_name || `项目 #${chat.project_id}`">
+            {{ chat.project_name || `项目 #${chat.project_id}` }}
           </el-tag>
           <el-tag size="small" :type="closed ? 'info' : 'success'">
             {{ closed ? "已关闭" : "进行中" }}

@@ -5,7 +5,7 @@
  * - 桌面端（≥992px）：保持「监控 / 进度与对话」双页签与两栏布局不变
  * - 移动端（<992px）：进度优先——「进度」（默认）/「对话」两个页签，首屏为项目进度卡片单列，
  *   进度页签内提供「实时监测」入口；点击进度卡片切到「对话」页签并选中该项目
- * - 状态：页签与 URL ?tab=、项目与 URL ?project= 双向同步，刷新/回退后可恢复
+ * - 状态：页签与 URL ?tab=、项目与 URL ?projectId= 双向同步，刷新/回退后可恢复
  */
 import type { HealthResponseData } from "@@/apis/monitor/type"
 import { healthApi } from "@@/apis/monitor"
@@ -62,13 +62,19 @@ function normalizeTab(value: unknown): DashboardTab {
 /** 当前页签与 URL ?tab= 双向绑定，刷新后保持；不新增路由 */
 const activeTab = ref<DashboardTab>(normalizeTab(route.query.tab))
 
-/** URL ?project= 预选项目（项目详情页 AI 区跳转时携带） */
-const projectQuery = computed(() => (typeof route.query.project === "string" ? route.query.project : undefined))
+/** URL ?projectId= 预选项目 ID（项目详情页 AI 区跳转时携带；非法/空值按「全部项目」处理） */
+const projectIdQuery = computed<number | undefined>(() => {
+  const raw = route.query.projectId
+  const id = typeof raw === "string" ? Number(raw) : Number.NaN
+  return Number.isInteger(id) && id > 0 ? id : undefined
+})
 
-/** 只替换本页需要的 query，保留其他参数；空值删除避免残留 ?project= */
+/** 只替换本页需要的 query，保留其他参数；空值删除避免残留 ?projectId= */
 function replaceQuery(patch: Record<string, string | undefined>) {
   const query: Record<string, string> = {}
   for (const [key, value] of Object.entries(route.query)) {
+    // 旧版按名称关联的 ?project= 不再使用，写回时顺手清掉避免残留
+    if (key === "project") continue
     if (typeof value === "string") query[key] = value
   }
   for (const [key, value] of Object.entries(patch)) {
@@ -83,12 +89,12 @@ function handleTabChange(name: string | number) {
   replaceQuery({ tab: activeTab.value })
 }
 
-function handleProjectSelect(project: string) {
-  replaceQuery({ tab: "collab", project })
+function handleProjectSelect(projectId: number) {
+  replaceQuery({ tab: "collab", projectId: String(projectId) })
 }
 
-function handleProjectChange(project: string | undefined) {
-  replaceQuery({ tab: "collab", project })
+function handleProjectChange(projectId: number | undefined) {
+  replaceQuery({ tab: "collab", projectId: projectId === undefined ? undefined : String(projectId) })
 }
 
 type MobileTab = "progress" | "collab"
@@ -107,9 +113,9 @@ function handleMobileTabChange(tab: MobileTab) {
 }
 
 /** 移动端点击进度卡片：切到「对话」页签并选中该项目 */
-function handleMobileProjectSelect(project: string) {
+function handleMobileProjectSelect(projectId: number) {
   mobileTab.value = "collab"
-  replaceQuery({ tab: "collab", project })
+  replaceQuery({ tab: "collab", projectId: String(projectId) })
 }
 
 // 浏览器前进/后退或外部跳转改动 query 时同步页签
@@ -237,7 +243,7 @@ watch(isMobile, (mobile) => {
               </el-card>
             </el-col>
             <el-col :xs="24" :lg="17">
-              <CollabPanel class="collab-area" :project="projectQuery" @project-change="handleProjectChange" />
+              <CollabPanel class="collab-area" :project-id="projectIdQuery" @project-change="handleProjectChange" />
             </el-col>
           </el-row>
         </div>
@@ -248,7 +254,7 @@ watch(isMobile, (mobile) => {
     <MobileDashboard
       v-else
       :tab="mobileTab"
-      :project="projectQuery"
+      :project-id="projectIdQuery"
       @tab-change="handleMobileTabChange"
       @project-select="handleMobileProjectSelect"
       @project-change="handleProjectChange"
