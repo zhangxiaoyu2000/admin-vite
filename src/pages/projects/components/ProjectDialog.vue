@@ -2,12 +2,14 @@
 import type * as Cd from "@@/apis/cd/type"
 import type { FormInstance, FormItemRule, FormRules } from "element-plus"
 import { createProjectApi, serverTestApi, updateProjectApi } from "@@/apis/cd"
+import { useDevice } from "@@/composables/useDevice"
 
 /**
  * 创建/编辑项目弹窗
  * - 挂载于项目目录页（#39），由目录页传入所在文件夹 ID 与编辑时的项目数据；本组件不建路由
  * - 七组字段：名称、类型、技术栈（key:value）、代码仓库（key:value）、是否私有、私有仓库密钥、部署目标服务器
  * - 编辑模式复用同弹窗：出参敏感字段本就脱敏（如 ******），密码/密钥一律不回显，提交空值=不修改
+ * - 移动端（<992px）：弹窗全屏、标签置顶；键值对输入组纵向排列，密钥/测试连接等字段全宽、按钮可点区域 ≥44px
  * - 提交成功后 emit("success")，由目录页负责刷新树
  */
 
@@ -29,6 +31,9 @@ const emit = defineEmits<{
 
 /** 弹窗可见性（v-model） */
 const visible = defineModel<boolean>({ required: true })
+
+// 移动端判定：只影响展示形态，提交逻辑两端共用
+const { isMobile } = useDevice()
 
 const isEdit = computed(() => props.mode === "edit")
 
@@ -349,8 +354,21 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="title" width="640px" :close-on-click-modal="false">
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
+  <el-dialog
+    v-model="visible"
+    :title="title"
+    :width="isMobile ? '100%' : '640px'"
+    :fullscreen="isMobile"
+    :close-on-click-modal="false"
+    class="project-dialog"
+  >
+    <el-form
+      ref="formRef"
+      :model="form"
+      :rules="rules"
+      :label-width="isMobile ? undefined : '110px'"
+      :label-position="isMobile ? 'top' : 'right'"
+    >
       <el-form-item label="项目名称" prop="name">
         <el-input v-model="form.name" :maxlength="64" placeholder="1~64 个字符，同文件夹内唯一" />
       </el-form-item>
@@ -447,12 +465,14 @@ async function handleSubmit() {
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">
-        取消
-      </el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">
-        确定
-      </el-button>
+      <div class="dialog-footer">
+        <el-button @click="visible = false">
+          取消
+        </el-button>
+        <el-button type="primary" :loading="submitting" @click="handleSubmit">
+          确定
+        </el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
@@ -475,5 +495,66 @@ async function handleSubmit() {
 }
 .test-result {
   margin-top: 8px;
+}
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  .el-button {
+    margin-left: 0;
+  }
+}
+
+// 全屏弹窗（移动端）：头部与底部固定，仅表单主体滚动，提交按钮始终可见
+:global(.project-dialog.is-fullscreen) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+:global(.project-dialog.is-fullscreen .el-dialog__header),
+:global(.project-dialog.is-fullscreen .el-dialog__footer) {
+  flex-shrink: 0;
+}
+:global(.project-dialog.is-fullscreen .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+// 移动端（<992px）：键值对纵向排列，密钥/测试连接全宽，按钮触摸目标 ≥44px
+@media (max-width: 991px) {
+  .kv-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--el-border-color-lighter);
+  }
+  .kv-input {
+    width: 100%;
+    flex: none;
+  }
+  .kv-row .el-button {
+    align-self: flex-end;
+    min-height: 40px;
+  }
+  .kv-group > .el-button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .el-input-number {
+    width: 100%;
+  }
+  .test-area .el-button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .test-result {
+    width: 100%;
+  }
+  .dialog-footer .el-button {
+    flex: 1;
+    min-height: 44px;
+  }
 }
 </style>
