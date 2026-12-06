@@ -1,11 +1,23 @@
 <script lang="ts" setup>
+/**
+ * 首页
+ * - 入口：/dashboard（底部 TabBar 首页）
+ * - 桌面端（≥992px）：保持「监控 / 进度与对话」双页签与两栏布局不变
+ * - 移动端（<992px）：进度优先——「进度」（默认）/「对话」两个页签，首屏为项目进度卡片单列，
+ *   进度页签内提供「实时监测」入口；点击进度卡片切到「对话」页签并选中该项目
+ * - 状态：页签与 URL ?tab=、项目与 URL ?project= 双向同步，刷新/回退后可恢复
+ */
 import type { HealthResponseData } from "@@/apis/monitor/type"
 import { healthApi } from "@@/apis/monitor"
+import { useDevice } from "@@/composables/useDevice"
 import { useUserStore } from "@/pinia/stores/user"
 import CollabPanel from "./components/collab/CollabPanel.vue"
 import ProgressCards from "./components/collab/ProgressCards.vue"
+import MobileDashboard from "./components/MobileDashboard.vue"
 
 const userStore = useUserStore()
+
+const { isMobile } = useDevice()
 
 const health = ref<HealthResponseData | null>(null)
 
@@ -79,17 +91,48 @@ function handleProjectChange(project: string | undefined) {
   replaceQuery({ tab: "collab", project })
 }
 
+type MobileTab = "progress" | "collab"
+
+/** 移动端只有「进度 / 对话」两页签；默认进度优先，?tab=collab 时才落到对话 */
+function normalizeMobileTab(value: unknown): MobileTab {
+  return value === "collab" ? "collab" : "progress"
+}
+
+const mobileTab = ref<MobileTab>(normalizeMobileTab(route.query.tab))
+
+function handleMobileTabChange(tab: MobileTab) {
+  mobileTab.value = tab
+  // 进度页签不写 ?tab=，保持 /dashboard 干净；对话页签写 collab 供刷新恢复
+  replaceQuery({ tab: tab === "collab" ? "collab" : undefined })
+}
+
+/** 移动端点击进度卡片：切到「对话」页签并选中该项目 */
+function handleMobileProjectSelect(project: string) {
+  mobileTab.value = "collab"
+  replaceQuery({ tab: "collab", project })
+}
+
 // 浏览器前进/后退或外部跳转改动 query 时同步页签
 watch(() => route.query.tab, (value) => {
   activeTab.value = normalizeTab(value)
+  mobileTab.value = normalizeMobileTab(value)
 })
 
-onMounted(() => loadHealth())
+onMounted(() => {
+  // 健康状态只在桌面端「监控」页签展示，移动端不展示也不额外请求
+  if (!isMobile.value) loadHealth()
+})
+
+// 视口变化从移动端切回桌面端时补拉健康状态，避免桌面「监控」页签一直显示不可用
+watch(isMobile, (mobile) => {
+  if (!mobile && !health.value && !healthLoading.value) loadHealth()
+})
 </script>
 
 <template>
   <div class="app-container">
-    <el-tabs v-model="activeTab" class="dashboard-tabs" @tab-change="handleTabChange">
+    <!-- 桌面端：保持原有双页签与两栏布局 -->
+    <el-tabs v-if="!isMobile" v-model="activeTab" class="dashboard-tabs" @tab-change="handleTabChange">
       <el-tab-pane label="监控" name="monitor">
         <el-row :gutter="16">
           <el-col :xs="24" :md="16">
@@ -200,6 +243,16 @@ onMounted(() => loadHealth())
         </div>
       </el-tab-pane>
     </el-tabs>
+
+    <!-- 移动端：进度优先，「进度 / 对话」两页签 -->
+    <MobileDashboard
+      v-else
+      :tab="mobileTab"
+      :project="projectQuery"
+      @tab-change="handleMobileTabChange"
+      @project-select="handleMobileProjectSelect"
+      @project-change="handleProjectChange"
+    />
   </div>
 </template>
 
@@ -297,6 +350,13 @@ onMounted(() => loadHealth())
   }
   .progress-side {
     max-height: 420px;
+  }
+}
+
+// 移动端：收紧页面内边距，把宽度留给进度卡片与对话区
+@media (max-width: 991px) {
+  .app-container {
+    padding: 12px 12px 16px;
   }
 }
 </style>
