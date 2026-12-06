@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import logo from "@@/assets/images/layouts/logo.png?url"
 import Notify from "@@/components/Notify/index.vue"
 import Screenfull from "@@/components/Screenfull/index.vue"
 import SearchMenu from "@@/components/SearchMenu/index.vue"
@@ -23,6 +24,8 @@ const settingsStore = useSettingsStore()
 
 const { showNotify, showThemeSwitch, showScreenfull, showSearchMenu } = storeToRefs(settingsStore)
 
+const appTitle = import.meta.env.VITE_APP_TITLE
+
 /** 切换侧边栏 */
 function toggleSidebar() {
   appStore.toggleSidebar(false)
@@ -30,19 +33,24 @@ function toggleSidebar() {
 </script>
 
 <template>
-  <div class="navigation-bar">
+  <div class="navigation-bar" :class="{ mobile: isMobile }">
     <Hamburger
       v-if="!isTop || isMobile"
       :is-active="appStore.sidebar.opened"
       class="hamburger"
       @toggle-click="toggleSidebar"
     />
-    <Breadcrumb v-if="!isTop || isMobile" class="breadcrumb" />
+    <!-- 移动端顶部仅保留 Logo 入口 -->
+    <router-link v-if="isMobile" to="/" class="mobile-brand">
+      <img :src="logo" class="mobile-brand-logo" alt="logo">
+      <span v-if="appTitle" class="mobile-brand-title">{{ appTitle }}</span>
+    </router-link>
+    <Breadcrumb v-if="!isTop && !isMobile" class="breadcrumb" />
     <Sidebar v-if="isTop && !isMobile" class="sidebar" />
     <div class="right-menu">
-      <SearchMenu v-if="showSearchMenu" class="right-menu-item" />
-      <Screenfull v-if="showScreenfull" class="right-menu-item" />
-      <ThemeSwitch v-if="showThemeSwitch" class="right-menu-item" />
+      <SearchMenu v-if="showSearchMenu && !isMobile" class="right-menu-item" />
+      <Screenfull v-if="showScreenfull && !isMobile" class="right-menu-item" />
+      <ThemeSwitch v-if="showThemeSwitch && !isMobile" class="right-menu-item" />
       <Notify v-if="showNotify" class="right-menu-item" />
       <el-dropdown>
         <div class="right-menu-item user">
@@ -127,6 +135,65 @@ function toggleSidebar() {
       }
       span {
         font-size: 16px;
+      }
+    }
+  }
+  // 移动端：仅保留 汉堡/Logo/铃铛/用户菜单，隐藏桌面辅助入口（已在模板中按 isMobile 控制）
+  &.mobile {
+    box-sizing: content-box;
+    height: auto;
+    min-height: var(--v3-navigationbar-height);
+    // 避开刘海/状态栏
+    padding-top: env(safe-area-inset-top);
+    .hamburger {
+      flex-shrink: 0;
+      justify-content: center;
+      width: 44px;
+      min-height: 44px;
+      padding: 0;
+    }
+    .mobile-brand {
+      display: flex;
+      flex: 1;
+      gap: 8px;
+      align-items: center;
+      min-width: 0;
+      padding: 0 4px;
+      .mobile-brand-logo {
+        flex-shrink: 0;
+        width: 28px;
+        height: 28px;
+      }
+      .mobile-brand-title {
+        overflow: hidden;
+        font-size: 15px;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+    .right-menu {
+      flex-shrink: 0;
+      margin-right: 4px;
+      &-item {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        margin: 0;
+        &:last-child {
+          margin-left: 0;
+        }
+      }
+      .user {
+        .el-avatar {
+          margin-right: 0;
+        }
+        // 移动端窄屏隐藏用户名，仅保留头像
+        span {
+          display: none;
+        }
       }
     }
   }
