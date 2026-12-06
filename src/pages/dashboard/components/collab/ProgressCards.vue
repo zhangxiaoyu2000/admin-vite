@@ -1,14 +1,14 @@
 <script lang="ts" setup>
-import type { ProgressSkill, ProgressStage, ProgressStatus, ProgressSummaryItem } from "@@/apis/ai/type"
+import type { ProgressDetail, ProgressSkill, ProgressStage, ProgressStatus, ProgressSummaryItem } from "@@/apis/ai/type"
 import { progressSummaryApi } from "@@/apis/ai"
 import { formatDateTime } from "@@/utils/datetime"
-import { EventStream } from "@@/utils/event-stream"
+import { useSseStore } from "@/pinia/stores/sse"
 
 /**
  * 首页进度卡片
  * - 入口：dashboard 首页（全部项目）；项目详情 AI 区（传入 project 时只展示该项目）
  * - 数据：GET /v1/progress/summary 拉取摘要，订阅 /events 的 progress 事件后刷新
- * - SSE：使用组件内独立 EventStream 实例，不修改全局 sse store；卸载时关闭
+ * - SSE：复用全局 sse store 的 progressVersion 信号（不另开连接，卸载不关闭全局连接）
  * - 失败态：接口失败显示「加载失败」+ 重试；SSE 静默刷新失败保留旧数据
  * - 点击卡片只 emit project-select（项目名），由宿主决定切换会话与跳转
  */
@@ -31,6 +31,8 @@ const failed = ref(false)
 
 /** 全量项目摘要（按 props.project 在展示层过滤） */
 const items = ref<ProgressSummaryItem[]>([])
+
+const sseStore = useSseStore()
 
 // #region 展示映射
 const SKILL_LABELS: Record<ProgressSkill, string> = {
@@ -97,6 +99,15 @@ function statusTagType(status: string) {
   }
 }
 
+/** 进行中事件概要：按 issue / pr / message 的非空字段拼接（如 "#12 · #34 · 实现登录页"），全空兜底 "-" */
+function detailText(detail: ProgressDetail | null) {
+  if (!detail) return "-"
+  const parts = [detail.issue, detail.pr, detail.message].filter(
+    (part): part is string => typeof part === "string" && part.length > 0
+  )
+  return parts.length ? parts.join(" · ") : "-"
+}
+
 /** 传入 project 时只展示该项目（供后续项目详情 AI 区复用） */
 const visibleItems = computed(() => {
   if (!props.project) return items.value
@@ -125,8 +136,6 @@ async function load(silent = false) {
   }
 }
 
-let stream: EventStream | null = null
-
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 
 /** progress 事件可能成批到达，合并为一次短延迟刷新，避免连续请求 */
@@ -140,21 +149,21 @@ function scheduleRefresh() {
 
 onMounted(() => {
   load()
-  stream = new EventStream({
-    onEvent: (name) => {
-      if (name === "progress") scheduleRefresh()
-    }
-  })
-  stream.connect()
 })
 
 onBeforeUnmount(() => {
+  // 只清理自身的合并刷新定时器；全局 SSE 连接由 sse store / 路由守卫管理
   if (refreshTimer) {
     clearTimeout(refreshTimer)
     refreshTimer = null
   }
-  stream?.close()
-  stream = null
+})
+
+// 全局连接收到 progress 后递增版本号；本项目之外的事件无需刷新
+watch(() => sseStore.progressVersion, () => {
+  const changedProject = sseStore.lastProgress?.project
+  if (props.project && changedProject && changedProject !== props.project) return
+  scheduleRefresh()
 })
 
 // 宿主切换项目时组件会被复用，重新拉一次保证该项目数据完整
@@ -212,7 +221,7 @@ function handleSelect(item: ProgressSummaryItem) {
                 {{ skillLabel(run.skill) }}
               </el-tag>
               <span class="stage">{{ stageLabel(run.stage) }}</span>
-              <span class="message">{{ run.detail?.message || "-" }}</span>
+              <span class="message">{{ detailText(run.detail) }}</span>
             </div>
           </div>
           <div v-else class="placeholder">

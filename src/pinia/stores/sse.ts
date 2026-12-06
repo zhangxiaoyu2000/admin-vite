@@ -1,3 +1,4 @@
+import type { ProgressDetail, ProgressSkill, ProgressStage, ProgressStatus } from "@@/apis/ai/type"
 import type { StatusSnapshot } from "@@/apis/monitor/type"
 import type { SseEventName } from "@@/utils/event-stream"
 import { EventStream } from "@@/utils/event-stream"
@@ -8,6 +9,16 @@ export interface SseLogEntry {
   type: SseEventName
   time: string
   data: any
+}
+
+/** progress 事件载荷（契约：与进度推送入参一致，detail 可选） */
+export interface ProgressEventPayload {
+  project: string
+  skill: ProgressSkill
+  stage: ProgressStage
+  status: ProgressStatus
+  detail?: ProgressDetail | null
+  created_at: string
 }
 
 /** 日志最大保留条数 */
@@ -39,6 +50,7 @@ export function messageBrief(entry: SseLogEntry): string {
  * - 登录成功（路由守卫 getInfo 通过）后建立连接，登出/Token 失效时断开
  * - 告警（alert）以「系统消息」通知弹窗提示，并进入消息中心（隐藏页面），不进实时状态页
  * - connected 事件只更新订阅者数，不产生消息（消息中心不展示「SSE 已连接」）
+ * - progress 事件只保存载荷与版本号供进度卡片订阅，不写消息中心
  * - 实时页只读取本 store 的状态，不负责连接生命周期
  */
 export const useSseStore = defineStore("sse", () => {
@@ -62,6 +74,12 @@ export const useSseStore = defineStore("sse", () => {
 
   /** 未读消息数（进入消息中心后清零） */
   const unread = ref(0)
+
+  /** 最近一次 progress 事件载荷（项目进度卡片用来判断刷新哪个项目） */
+  const lastProgress = ref<ProgressEventPayload | null>(null)
+
+  /** progress 事件版本号（每次收到递增，进度卡片 watch 它触发静默刷新） */
+  const progressVersion = ref(0)
 
   let entrySeq = 0
 
@@ -122,6 +140,11 @@ export const useSseStore = defineStore("sse", () => {
       case "system":
         push(entries.value, type, data)
         break
+      case "progress":
+        // 进度不写消息中心：只保存载荷并递增版本号，由进度卡片自行拉取摘要
+        lastProgress.value = data ?? null
+        progressVersion.value++
+        break
     }
   }
 
@@ -157,5 +180,5 @@ export const useSseStore = defineStore("sse", () => {
     unread.value = 0
   }
 
-  return { status, lastUpdate, connected, subscribers, entries, alerts, unread, allMessages, connect, disconnect, markRead, clearAll }
+  return { status, lastUpdate, connected, subscribers, entries, alerts, unread, lastProgress, progressVersion, allMessages, connect, disconnect, markRead, clearAll }
 })
