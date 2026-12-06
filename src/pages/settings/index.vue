@@ -7,6 +7,8 @@ import AiAccountCard from "./components/AiAccountCard.vue"
  * 系统设置
  * - 「AI 服务账户」卡片仅 admin 角色可见，其余角色只看占位说明
  * - 只读 userStore.roles 判断权限，不修改 store，也不新增路由/菜单
+ * - 移动端（<992px）：页面内卡片单列全宽、留白收窄；具体卡片适配见 AiAccountCard
+ * - 本页暂无配置项表单（仅 AI 账户卡 + 占位说明），新增表单需按移动端「标签置顶、控件全宽」实现
  */
 const userStore = useUserStore()
 
@@ -14,9 +16,9 @@ const isAiAdmin = computed(() => userStore.roles.includes("admin"))
 </script>
 
 <template>
-  <div class="app-container">
+  <div class="app-container settings-page">
     <AiAccountCard v-if="isAiAdmin" />
-    <el-card shadow="never">
+    <el-card shadow="never" class="placeholder-card">
       <el-empty description="更多系统设置功能建设中">
         <template #image>
           <el-icon :size="60" class="placeholder-icon">
@@ -38,5 +40,20 @@ const isAiAdmin = computed(() => userStore.roles.includes("admin"))
 .placeholder-tip {
   color: var(--el-text-color-secondary);
   font-size: 13px;
+}
+
+// 移动端（<992px）：页面内边距收窄，卡片全宽单列，占位文案可换行；桌面端保持不变
+@media (max-width: 991px) {
+  .settings-page {
+    padding: 12px;
+  }
+  .placeholder-card {
+    :deep(.el-card__body) {
+      padding: 12px;
+    }
+  }
+  :deep(.el-empty__description p) {
+    word-break: break-word;
+  }
 }
 </style>
