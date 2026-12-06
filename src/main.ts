@@ -3,6 +3,7 @@
 // core
 import { ElMessage, ElMessageBox } from "element-plus"
 import { registerSW } from "virtual:pwa-register"
+import { setupPwaInstall } from "@@/composables/usePwaInstall"
 import { pinia } from "@/pinia"
 import { router } from "@/router"
 import { installPlugins } from "@/plugins"
@@ -21,6 +22,11 @@ const app = createApp(App)
 
 // 安装插件（全局组件、自定义指令等）
 installPlugins(app)
+
+// #region PWA：启动阶段绑定安装事件
+// 必须早于「我的」页等懒加载页面，否则 beforeinstallprompt 可能已触发丢失；幂等，不会重复监听
+setupPwaInstall()
+// #endregion
 
 // 安装 pinia 和 router
 app.use(pinia).use(router)

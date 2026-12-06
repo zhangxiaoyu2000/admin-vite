@@ -26,6 +26,9 @@ function escapeRegExp(value: string) {
 // Configuring Vite: https://cn.vite.dev/config
 export default defineConfig(({ mode }) => {
   const { VITE_APP_TITLE, VITE_BASE_URL, VITE_PUBLIC_PATH } = loadEnv(mode, process.cwd(), "") as ImportMetaEnv
+  // 构建基础路径（生产 .env.production 为 /web/，默认 /）：manifest 的 start_url/scope 与离线页回退都以此为前缀，
+  // 保证产物落在 Service Worker 作用域内（生产得到 /web/dashboard、/web/、/web/offline.html）
+  const publicPath = VITE_PUBLIC_PATH || "/"
   // 接口请求的 network-only 匹配规则：/v1/**、/api/** 路径，以及 VITE_BASE_URL 指向的主机（含端口），保证任何接口响应都不进缓存
   const apiUrlPattern = new RegExp(
     VITE_BASE_URL ? `^(?:${escapeRegExp(VITE_BASE_URL)}|.*\\/(?:api|v1)\\/)` : "^.*\\/(?:api|v1)\\/"
@@ -174,8 +177,8 @@ export default defineConfig(({ mode }) => {
           short_name: VITE_APP_TITLE || "Admin",
           description: "移动端管理后台",
           lang: "zh-CN",
-          start_url: "/dashboard",
-          scope: "/",
+          start_url: `${publicPath}dashboard`,
+          scope: publicPath,
           display: "standalone",
           theme_color: PWA_THEME_COLOR,
           background_color: PWA_BACKGROUND_COLOR,
@@ -208,7 +211,8 @@ export default defineConfig(({ mode }) => {
                 cacheName: "pwa-navigation",
                 networkTimeoutSeconds: 3,
                 precacheFallback: {
-                  fallbackURL: "offline.html"
+                  // 显式带上基础路径：生产回退到 /web/offline.html（预缓存条目解析到同一 URL）
+                  fallbackURL: `${publicPath}offline.html`
                 }
               }
             },

@@ -1,6 +1,7 @@
 /**
  * PWA 安装提示 Composable
  * - 入口：安装提示组件 PwaInstallPrompt（「我的」页调用），或需要自定义「添加到主屏幕」入口的页面直接调用
+ * - 绑定时机：事件在应用启动阶段由 setupPwaInstall() 绑定（src/main.ts 调用一次），不依赖组件/页面何时被引入，避免懒加载页打开前事件已丢失
  * - 职责：监听 beforeinstallprompt 暂存安装事件，对外暴露 canInstall / isInstalled / promptInstall；用户关闭提示后写入 localStorage，之后不再自动提示
  * - 兼容：不支持 beforeinstallprompt 的浏览器（如 iOS Safari、桌面 Firefox）canInstall 恒为 false，按普通网页使用，不做降级弹窗
  * - 说明：安装事件是一次性的，用完即丢弃，等浏览器下一次触发再更新
@@ -65,7 +66,8 @@ function writeDismissed() {
 }
 
 function handleBeforeInstallPrompt(event: Event) {
-  // 阻止浏览器默认的迷你安装栏，统一由页面内的提示组件展示
+  // 取舍：无条件 preventDefault 会阻止浏览器自带的迷你安装栏，改由页面内提示组件统一引导；
+  // 浏览器菜单的安装入口（地址栏安装图标、「安装应用」菜单项）不依赖该事件，用户仍可从菜单安装
   event.preventDefault()
   deferredPrompt = event as BeforeInstallPromptEvent
   canInstall.value = true
@@ -77,7 +79,12 @@ function handleAppInstalled() {
   isInstalled.value = true
 }
 
-function bindListeners() {
+/**
+ * 启动阶段绑定 PWA 安装事件（幂等）
+ * - 由 src/main.ts 在应用启动时调用一次；必须早于「我的」页等懒加载页面，否则 beforeinstallprompt 会丢失
+ * - 模块级状态只初始化一份，重复调用直接返回，不会重复监听
+ */
+export function setupPwaInstall() {
   if (!hasWindow || listenersBound) {
     return
   }
@@ -110,9 +117,10 @@ async function promptInstall(): Promise<PwaInstallOutcome> {
   return outcome
 }
 
-/** PWA 安装 Composable */
+/** PWA 安装 Composable：只读取共享状态与动作，事件绑定由 setupPwaInstall() 在启动阶段完成 */
 export function usePwaInstall() {
-  bindListeners()
+  // 幂等兜底：调用方漏调 setupPwaInstall() 时也不会永远拿不到安装事件（已绑定则直接返回）
+  setupPwaInstall()
   return {
     canInstall,
     isInstalled,
