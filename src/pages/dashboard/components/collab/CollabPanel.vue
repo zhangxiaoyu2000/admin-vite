@@ -2,6 +2,7 @@
 import type { AiChatItem, CreateAiChatResponseData } from "@@/apis/ai/type"
 import { listAiChatsApi } from "@@/apis/ai"
 import { useDevice } from "@@/composables/useDevice"
+import { useUserStore } from "@/pinia/stores/user"
 import ChatSessionList from "./ChatSessionList.vue"
 import ChatWindow from "./ChatWindow.vue"
 import NewChatDialog from "./NewChatDialog.vue"
@@ -13,6 +14,7 @@ import NewChatDialog from "./NewChatDialog.vue"
  * - 数据：GET /v1/ai-chats；按 URL ?projectId= 过滤并预选该项目最新会话（project_name 仅展示）
  * - 交互：进度卡片切换项目 → 父组件改 query → props.projectId 变化 → 自动选中该项目会话
  * - 移动端：默认停留在会话列表，点会话进入聊天窗口（ChatWindow 的返回按钮回到列表），新建会话后直接进入窗口
+ * - 成员只读：can_write=false 或 created_by 非当前登录用户时向 ChatWindow 传 readonly（字段缺失按可写兼容）
  * - 失败态：列表失败显示重试；聊天窗口失败态由 ChatWindow 自己维护
  */
 
@@ -33,6 +35,7 @@ const selectedId = ref<number | null>(null)
 const createVisible = ref(false)
 
 const { isMobile } = useDevice()
+const userStore = useUserStore()
 
 /** 移动端单列视图：true=聊天窗口，false=会话列表；桌面端忽略该状态（恒为双栏） */
 const mobileChatOpen = ref(false)
@@ -60,6 +63,19 @@ const projectLabel = computed(() => {
 })
 
 const selectedChat = computed(() => visibleChats.value.find(chat => chat.id === selectedId.value) || null)
+
+/**
+ * 当前会话是否成员只读（一项目一会话下的成员权限）
+ * - can_write=false → 只读
+ * - created_by 存在且不是当前登录用户 → 只读
+ * - 字段缺失（后端未升级）→ 按可写兼容，行为与改造前一致
+ */
+const selectedReadonly = computed(() => {
+  const chat = selectedChat.value
+  if (!chat) return false
+  if (chat.can_write === false) return true
+  return !!chat.created_by && chat.created_by !== userStore.username
+})
 
 /** 会话列表可能来自新消息回显，选中项需在当前过滤范围内兜底到第一条 */
 function ensureSelection() {
@@ -119,6 +135,8 @@ function handleCreated(chat: CreateAiChatResponseData) {
     project_name: chat.project_name,
     title: chat.title,
     status: chat.status,
+    created_by: chat.created_by,
+    can_write: chat.can_write,
     created_at: now,
     last_message_at: now
   }
@@ -182,6 +200,7 @@ onBeforeUnmount(() => {
       <ChatWindow
         v-if="selectedChat && (!isMobile || mobileChatOpen)"
         :chat="selectedChat"
+        :readonly="selectedReadonly"
         @activity="scheduleListRefresh"
         @chat-updated="handleChatUpdated"
         @back="handleBack"

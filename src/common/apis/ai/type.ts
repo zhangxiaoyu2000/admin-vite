@@ -152,6 +152,10 @@ export interface AiChatItem {
   title: string
   /** 会话状态 */
   status: AiChatStatus
+  /** 创建者用户名（契约暂未定义；缺失时按可写兼容，后端升级后应返回） */
+  created_by?: string
+  /** 是否可写（契约暂未定义；false=成员只读，缺失时按可写兼容） */
+  can_write?: boolean
   /** 创建时间 */
   created_at: string
   /** 最近消息时间 */
@@ -194,6 +198,10 @@ export interface CreateAiChatResponseData {
   title: string
   /** 会话状态 */
   status: "open"
+  /** 创建者用户名（契约暂未定义；缺失时按可写兼容，后端升级后应返回） */
+  created_by?: string
+  /** 是否可写（契约暂未定义；false=成员只读，缺失时按可写兼容） */
+  can_write?: boolean
 }
 
 /** 会话消息发送方 */
