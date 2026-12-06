@@ -14,6 +14,11 @@ import { useSseStore } from "@/pinia/stores/sse"
  * - SSE 实时到达仍由全局 store 做本地未读自增；进入本页以后端未读数校准
  * - 移动端（isMobile）：筛选收进顶部下拉，列表改为单列卡片（类型徽标 / 摘要 / 时间 + 查看 / 删除），
  *   分页复用 MobileCardList 的「上一页 / 当前页 / 下一页 + 总数」；桌面端保持原有卡片行 + 分页器
+ *
+ * 模板必须只有一个根节点：AppMain 用 out-in 过渡包裹路由组件，组件根为多根 fragment 时离场过渡无法结束，
+ * 离开本页后 RouterView 会一直渲染为空（页面空白、URL 正常变化、无控制台报错）。注意 SFC 模板里「根元素
+ * 之外的 HTML 注释」同样会生成根级注释节点，等价于多根，所以说明性注释只能放在 script 块或根元素内部。
+ * 桌面 / 移动分支以根元素内部的 template v-if / template v-else 呈现，DOM 结构与样式不变。
  */
 const router = useRouter()
 
@@ -253,11 +258,6 @@ watch(filter, handleFilterChange)
 </script>
 
 <template>
-  <!--
-    必须保持单一根元素：AppMain 用 <transition mode="out-in"> 包裹路由组件，
-    根节点为多根 fragment 时离场过渡无法完成，离开本页后 RouterView 会渲染为空（白屏）。
-    桌面 / 移动分支改为根元素内部的 <template v-if> / <template v-else>，DOM 结构与样式不变。
-  -->
   <div class="app-container" :class="{ 'message-mobile': isMobile }">
     <!-- 桌面端：保持原有布局（类型 radio 筛选 + 卡片行 + 完整分页器） -->
     <template v-if="!isMobile">
