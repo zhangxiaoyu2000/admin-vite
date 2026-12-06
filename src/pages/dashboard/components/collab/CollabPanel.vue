@@ -1,16 +1,18 @@
 <script lang="ts" setup>
 import type { AiChatItem, CreateAiChatResponseData } from "@@/apis/ai/type"
 import { listAiChatsApi } from "@@/apis/ai"
+import { useDevice } from "@@/composables/useDevice"
 import ChatSessionList from "./ChatSessionList.vue"
 import ChatWindow from "./ChatWindow.vue"
 import NewChatDialog from "./NewChatDialog.vue"
 
 /**
  * 首页「进度与对话」页签的聊天区
- * - 入口：dashboard/index.vue 的 collab 页签（左侧进度卡片由宿主渲染）
- * - 布局：左会话列表（按项目分组）+ 右聊天窗口
+ * - 入口：dashboard/index.vue 的 collab 页签（左侧进度卡片由宿主渲染）；移动端由 MobileDashboard 复用
+ * - 布局：桌面端左会话列表（按项目分组）+ 右聊天窗口；移动端单列，列表与聊天窗口二选一
  * - 数据：GET /v1/ai-chats；按 URL ?project= 过滤并预选该项目最新会话
  * - 交互：进度卡片切换项目 → 父组件改 query → props.project 变化 → 自动选中该项目会话
+ * - 移动端：默认停留在会话列表，点会话进入聊天窗口（ChatWindow 的返回按钮回到列表），新建会话后直接进入窗口
  * - 失败态：列表失败显示重试；聊天窗口失败态由 ChatWindow 自己维护
  */
 
@@ -29,6 +31,11 @@ const listLoading = ref(false)
 const listFailed = ref(false)
 const selectedId = ref<number | null>(null)
 const createVisible = ref(false)
+
+const { isMobile } = useDevice()
+
+/** 移动端单列视图：true=聊天窗口，false=会话列表；桌面端忽略该状态（恒为双栏） */
+const mobileChatOpen = ref(false)
 
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -81,6 +88,13 @@ function scheduleListRefresh() {
 
 function handleSelect(chatId: number) {
   selectedId.value = chatId
+  // 移动端点击会话即进入聊天窗口（单列，列表隐藏）；桌面端双栏同时可见
+  if (isMobile.value) mobileChatOpen.value = true
+}
+
+/** 移动端聊天窗口返回会话列表 */
+function handleBack() {
+  mobileChatOpen.value = false
 }
 
 function handleCreated(chat: CreateAiChatResponseData) {
@@ -95,6 +109,8 @@ function handleCreated(chat: CreateAiChatResponseData) {
   }
   chats.value = [item, ...chats.value]
   selectedId.value = chat.id
+  // 新会话创建后直接进入该会话（移动端从弹窗回到窗口，桌面端选中右栏）
+  mobileChatOpen.value = true
   // 新会话绑定项目后同步 URL，刷新后可恢复到该项目
   emit("projectChange", chat.project)
   loadChats(true)
@@ -131,7 +147,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="collab-panel">
+  <div class="collab-panel" :class="{ 'mobile-window-open': isMobile && mobileChatOpen && !!selectedChat }">
     <div class="session-col">
       <ChatSessionList
         :chats="visibleChats"
@@ -148,10 +164,11 @@ onBeforeUnmount(() => {
 
     <div class="window-col">
       <ChatWindow
-        v-if="selectedChat"
+        v-if="selectedChat && (!isMobile || mobileChatOpen)"
         :chat="selectedChat"
         @activity="scheduleListRefresh"
         @chat-updated="handleChatUpdated"
+        @back="handleBack"
       />
       <el-card v-else shadow="never" class="empty-window">
         <el-empty :image-size="72" :description="props.project ? `项目「${props.project}」暂无会话，可新建会话发起需求` : '选择一个会话，或新建会话发起需求'">
@@ -189,15 +206,25 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 992px) {
+@media (max-width: 991px) {
+  // 移动端单列：默认只显示会话列表，点会话后只显示聊天窗口（列表display:none 保留状态，切回桌面恢复双栏）
   .collab-panel {
-    flex-direction: column;
+    display: block;
+    min-height: 0;
     .session-col {
       width: 100%;
-      max-height: 260px;
+      max-height: none;
     }
     .window-col {
-      min-height: 520px;
+      min-height: 0;
+    }
+    // 聊天窗口为 fixed 覆盖层（见 ChatWindow 移动端样式），这里隐藏列表避免背后内容透出
+    &.mobile-window-open .session-col {
+      display: none;
+    }
+    // 列表模式下不渲染空态窗口卡片，避免出现「返回列表」缺失的空白区块
+    &:not(.mobile-window-open) .window-col {
+      display: none;
     }
   }
 }
