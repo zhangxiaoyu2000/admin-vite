@@ -1,7 +1,19 @@
 <script lang="ts" setup>
+/**
+ * 部署日志面板（项目详情内嵌，不挂路由）
+ * - 入口：项目详情页内嵌；数据来源为既有 CD 执行记录 / 日志 / SSE 接口（本组件不新增接口）
+ * - 桌面端：执行记录按钩子分组折叠 + el-table + 标准分页；日志详情 760px 弹窗
+ * - 移动端（<992px，useDevice().isMobile）：执行记录单列卡片（MobileCardList）+ 简化分页；
+ *   状态筛选收纳为下拉按钮；日志详情全屏、等宽字体、自动滚动可暂停
+ * - 实时日志：SSE 主通道，断线或无 token 时以 after_id 增量轮询兜底（逻辑沿用既有实现）
+ */
 import type { DeployStatus, ExecutionDetailData, ExecutionItem, ExecutionLogItem, ExecutionTrigger, HookItem } from "@@/apis/cd/type"
+import type { MobileCardAction, MobileCardField, MobileCardItem, MobileCardStatusMap } from "@@/components/MobileCardList/type"
 import { getExecutionApi, listExecutionLogsApi, listExecutionsApi, listHooksApi } from "@@/apis/cd"
+import MobileCardList from "@@/components/MobileCardList/index.vue"
+import { useDevice } from "@@/composables/useDevice"
 import { getToken } from "@@/utils/local-storage"
+import { ArrowDown } from "@element-plus/icons-vue"
 
 /** 组件私有 props（被项目详情页 #40 内嵌，本组件不挂路由） */
 interface Props {
@@ -10,6 +22,9 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+
+/** 设备判定：移动端走卡片 / 全屏日志分支，桌面端保持原布局与交互 */
+const { isMobile } = useDevice()
 
 // #region 枚举展示映射（状态 / 触发来源的中文名与 el-tag 颜色）
 
@@ -40,6 +55,9 @@ function isActiveStatus(status: DeployStatus | null | undefined) {
 const PAGE_SIZE = 20
 
 const listLoading = ref(false)
+
+/** 非静默加载失败（仅移动端卡片列表展示失败态与重试入口；桌面端保持原有空态行为） */
+const listFailed = ref(false)
 
 /** 当前页执行记录 */
 const items = ref<ExecutionItem[]>([])
@@ -97,11 +115,13 @@ async function loadExecutions(silent = false) {
     })
     items.value = res.items
     total.value = res.total
+    listFailed.value = false
   } catch {
     // 拦截器已自动弹错；非静默加载失败时清空列表，静默刷新失败保留旧数据
     if (!silent) {
       items.value = []
       total.value = 0
+      listFailed.value = true
     }
   } finally {
     listLoading.value = false
@@ -166,6 +186,71 @@ watch(groupedItems, (groups) => {
 
 // #endregion
 
+// #region 移动端筛选与执行记录卡片（单列、不分钩子分组）
+
+/** 移动端状态筛选按钮文案（当前筛选状态的中文名，未筛选为「全部状态」） */
+const mobileStatusLabel = computed(() => (filterStatus.value ? STATUS_META[filterStatus.value].label : "全部状态"))
+
+/** 状态徽标映射：复用桌面端 STATUS_META 的文案与配色，避免两套展示口径 */
+const mobileStatusMap = computed<MobileCardStatusMap>(() => {
+  const map: MobileCardStatusMap = {}
+  const keys = Object.keys(STATUS_META) as DeployStatus[]
+  keys.forEach((key) => {
+    map[key] = { text: STATUS_META[key].label, type: STATUS_META[key].type }
+  })
+  return map
+})
+
+/** 移动端状态筛选下拉：command 为空串表示「全部状态」，回到第 1 页并重拉 */
+function onMobileStatusCommand(command: string | number | object) {
+  filterStatus.value = typeof command === "string" && command ? (command as DeployStatus) : null
+  page.value = 1
+  loadExecutions()
+}
+
+/** 移动端卡片行：扁平单列（卡片标题自带钩子名，移动端不再按钩子分组折叠） */
+const mobileCardItems = computed<MobileCardItem[]>(() => items.value.map(item => ({ ...item })))
+
+/** 卡片主信息：钩子名 + 执行 ID */
+function mobileCardTitle(item: MobileCardItem) {
+  const hookName = typeof item.hook_name === "string" && item.hook_name ? item.hook_name : "-"
+  return `${hookName} #${item.id}`
+}
+
+/** 卡片字段：触发来源 / 镜像与版本 / 开始时间（需求指定的四项信息中状态由徽标承担） */
+const mobileCardFields: MobileCardField[] = [
+  {
+    label: "触发来源",
+    getter: item => (TRIGGER_META[item.trigger as ExecutionTrigger] ?? String(item.trigger ?? "-"))
+  },
+  {
+    label: "镜像",
+    getter: item => (item.image && item.tag ? `${item.image}:${item.tag}` : String(item.image || "-"))
+  },
+  {
+    label: "时间",
+    getter: item => item.started_at || item.finished_at || "-"
+  }
+]
+
+/** 卡片操作：仅「查看日志」（单按钮占满卡片操作区） */
+const mobileCardActions: MobileCardAction[] = [
+  { key: "view-log", label: "查看日志" }
+]
+
+/** 卡片操作分发：按执行 ID 回查原始记录后打开详情 */
+function onCardAction(key: string, item: MobileCardItem) {
+  if (key !== "view-log") {
+    return
+  }
+  const row = items.value.find(execution => execution.id === item.id)
+  if (row) {
+    openDetail(row)
+  }
+}
+
+// #endregion
+
 // #region 执行详情：实时日志（SSE 主通道 + after_id 增量轮询兜底）
 
 /** SSE 基础地址：与 src/common/utils/event-stream.ts 的 BASE_URL 取法一致（本组件内置实现，不改公共工具） */
@@ -193,6 +278,9 @@ const streamMode = ref<"off" | "sse" | "polling">("off")
 /** 日志容器 DOM（自动滚动到底用） */
 const logBoxRef = ref<HTMLElement | null>(null)
 
+/** 自动滚动开关（移动端详情可暂停/继续；桌面端不展示开关，保持始终自动滚动） */
+const autoScroll = ref(true)
+
 /** 已收到的日志行 ID 集合（SSE 与轮询兜底可能重叠，按行 ID 去重） */
 const seenLogIds = new Set<number>()
 
@@ -205,14 +293,25 @@ let streamSource: EventSource | null = null
 /** 兜底轮询定时器 */
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 
-/** 日志容器滚动到底部 */
+/** 日志容器滚动到底部（暂停自动滚动时不跟随新日志，避免打断用户回看） */
 function scrollToBottom() {
+  if (!autoScroll.value) {
+    return
+  }
   nextTick(() => {
     const el = logBoxRef.value
-    if (el) {
+    if (el && autoScroll.value) {
       el.scrollTop = el.scrollHeight
     }
   })
+}
+
+/** 切换自动滚动：恢复时立即回到底部，便于继续跟随最新输出 */
+function toggleAutoScroll() {
+  autoScroll.value = !autoScroll.value
+  if (autoScroll.value) {
+    scrollToBottom()
+  }
 }
 
 /** 追加一条日志（带行 ID 去重；纯文本行分配负数合成 ID） */
@@ -391,6 +490,8 @@ function startStream(executionId: number) {
       if (isActiveStatus(detail.value?.status)) {
         startPolling(executionId)
       } else {
+        // 执行已结束：SSE 关闭后补拉一轮 after_id，避免终态日志晚于状态事件落库而丢失
+        pollLogsOnce(executionId)
         streamMode.value = "off"
       }
     }
@@ -434,6 +535,7 @@ async function openDetail(row: ExecutionItem) {
   detail.value = null
   logs.value = []
   seenLogIds.clear()
+  autoScroll.value = true
   activeExecutionId = row.id
   detailLoading.value = true
   try {
@@ -461,6 +563,7 @@ function onDetailClosed() {
   detail.value = null
   logs.value = []
   seenLogIds.clear()
+  autoScroll.value = true
   loadExecutions(true)
 }
 
@@ -484,7 +587,14 @@ onBeforeUnmount(() => {
 <template>
   <el-card shadow="never">
     <template #header>
-      <div class="panel-header">
+      <!-- 移动端：标题 + 刷新；钩子筛选与状态下拉放在卡片内容区首行 -->
+      <div v-if="isMobile" class="panel-header panel-header--mobile">
+        <span class="panel-title">部署日志</span>
+        <el-button size="small" class="mobile-refresh-btn" :loading="listLoading" @click="refresh">
+          刷新
+        </el-button>
+      </div>
+      <div v-else class="panel-header">
         <span>部署日志</span>
         <div class="panel-filters">
           <el-select v-model="filterHookId" clearable placeholder="全部钩子" class="filter-select" @change="onHookFilterChange">
@@ -500,66 +610,127 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <!-- 按钩子标识分组的执行列表 -->
-    <el-collapse v-if="groupedItems.length" v-model="activeGroups">
-      <el-collapse-item v-for="group in groupedItems" :key="group.key" :name="group.key">
-        <template #title>
-          <span class="group-title">{{ group.hookName }}</span>
-          <span class="group-count">（{{ group.list.length }} 条）</span>
+    <!-- 移动端筛选：钩子全宽下拉 + 状态筛选收纳为下拉按钮 -->
+    <div v-if="isMobile" class="mobile-filters">
+      <el-select
+        v-model="filterHookId"
+        clearable
+        placeholder="全部钩子"
+        class="mobile-hook-select"
+        @change="onHookFilterChange"
+      >
+        <el-option v-for="hook in hookFilterOptions" :key="hook.id" :label="hook.name" :value="hook.id" />
+      </el-select>
+      <el-dropdown trigger="click" class="mobile-status-dropdown" @command="onMobileStatusCommand">
+        <el-button class="mobile-status-btn">
+          {{ mobileStatusLabel }}
+          <el-icon class="mobile-status-caret">
+            <ArrowDown />
+          </el-icon>
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="" :disabled="filterStatus === null">
+              全部状态
+            </el-dropdown-item>
+            <el-dropdown-item v-for="(meta, status) in STATUS_META" :key="status" :command="status" :disabled="filterStatus === status">
+              {{ meta.label }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
         </template>
-        <el-table :data="group.list" size="small" border>
-          <el-table-column prop="id" label="ID" width="70" />
-          <el-table-column label="状态" width="90">
-            <template #default="{ row }">
-              <el-tag size="small" :type="STATUS_META[row.status as DeployStatus].type">
-                {{ STATUS_META[row.status as DeployStatus].label }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="触发来源" width="110">
-            <template #default="{ row }">
-              {{ TRIGGER_META[row.trigger as ExecutionTrigger] }}
-            </template>
-          </el-table-column>
-          <el-table-column label="镜像 / 版本" min-width="180">
-            <template #default="{ row }">
-              {{ row.image }}:{{ row.tag }}
-            </template>
-          </el-table-column>
-          <el-table-column prop="started_at" label="开始时间" min-width="160" />
-          <el-table-column prop="finished_at" label="结束时间" min-width="160" />
-          <el-table-column prop="source_ip" label="来源 IP" min-width="130">
-            <template #default="{ row }">
-              {{ row.source_ip || "-" }}
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="100" fixed="right">
-            <template #default="{ row }">
-              <el-button size="small" link type="primary" @click="openDetail(row as ExecutionItem)">
-                查看日志
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-collapse-item>
-    </el-collapse>
-    <el-empty v-else-if="!listLoading" description="暂无执行记录" />
+      </el-dropdown>
+    </div>
 
-    <el-pagination
-      class="pagination"
-      layout="total, prev, pager, next"
+    <!-- 移动端：执行记录单列卡片（状态徽标 / 触发来源 / image:tag / 时间，分页简化为上一页/页码/下一页 + 总数） -->
+    <MobileCardList
+      v-if="isMobile"
+      :items="mobileCardItems"
+      :loading="listLoading"
+      :failed="listFailed"
       :total="total"
+      :page="page"
       :page-size="PAGE_SIZE"
-      :current-page="page"
-      hide-on-single-page
-      @current-change="onPageChange"
+      :title-getter="mobileCardTitle"
+      status-key="status"
+      :status-map="mobileStatusMap"
+      :fields="mobileCardFields"
+      :actions="mobileCardActions"
+      empty-text="暂无执行记录"
+      @page-change="onPageChange"
+      @retry="refresh"
+      @action="onCardAction"
     />
+
+    <!-- 桌面端：按钩子标识分组的执行列表（保持原有布局与分页） -->
+    <template v-else>
+      <el-collapse v-if="groupedItems.length" v-model="activeGroups">
+        <el-collapse-item v-for="group in groupedItems" :key="group.key" :name="group.key">
+          <template #title>
+            <span class="group-title">{{ group.hookName }}</span>
+            <span class="group-count">（{{ group.list.length }} 条）</span>
+          </template>
+          <el-table :data="group.list" size="small" border>
+            <el-table-column prop="id" label="ID" width="70" />
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                <el-tag size="small" :type="STATUS_META[row.status as DeployStatus].type">
+                  {{ STATUS_META[row.status as DeployStatus].label }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="触发来源" width="110">
+              <template #default="{ row }">
+                {{ TRIGGER_META[row.trigger as ExecutionTrigger] }}
+              </template>
+            </el-table-column>
+            <el-table-column label="镜像 / 版本" min-width="180">
+              <template #default="{ row }">
+                {{ row.image }}:{{ row.tag }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="started_at" label="开始时间" min-width="160" />
+            <el-table-column prop="finished_at" label="结束时间" min-width="160" />
+            <el-table-column prop="source_ip" label="来源 IP" min-width="130">
+              <template #default="{ row }">
+                {{ row.source_ip || "-" }}
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" link type="primary" @click="openDetail(row as ExecutionItem)">
+                  查看日志
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-collapse-item>
+      </el-collapse>
+      <el-empty v-else-if="!listLoading" description="暂无执行记录" />
+
+      <el-pagination
+        class="pagination"
+        layout="total, prev, pager, next"
+        :total="total"
+        :page-size="PAGE_SIZE"
+        :current-page="page"
+        hide-on-single-page
+        @current-change="onPageChange"
+      />
+    </template>
   </el-card>
 
-  <!-- 单次执行详情：实时日志输出 -->
-  <el-dialog v-model="detailVisible" :title="`执行日志 - ${detail?.hook_name ?? ''} #${detail?.id ?? ''}`" width="760px" destroy-on-close @closed="onDetailClosed">
+  <!-- 单次执行详情：实时日志输出（移动端全屏查看） -->
+  <el-dialog
+    v-model="detailVisible"
+    :title="`执行日志 - ${detail?.hook_name ?? ''} #${detail?.id ?? ''}`"
+    :width="isMobile ? '100%' : '760px'"
+    :fullscreen="isMobile"
+    class="deploy-log-dialog"
+    destroy-on-close
+    @closed="onDetailClosed"
+  >
     <div v-loading="detailLoading">
-      <el-descriptions v-if="detail" :column="3" size="small" border>
+      <el-descriptions v-if="detail" :column="isMobile ? 1 : 3" size="small" border class="detail-desc" :class="{ 'detail-desc--mobile': isMobile }">
         <el-descriptions-item label="状态">
           <el-tag size="small" :type="STATUS_META[detail.status].type">
             {{ STATUS_META[detail.status].label }}
@@ -568,10 +739,10 @@ onBeforeUnmount(() => {
         <el-descriptions-item label="触发来源">
           {{ TRIGGER_META[detail.trigger] }}
         </el-descriptions-item>
-        <el-descriptions-item label="来源 IP">
+        <el-descriptions-item v-if="!isMobile" label="来源 IP">
           {{ detail.source_ip || "-" }}
         </el-descriptions-item>
-        <el-descriptions-item label="镜像 / 版本" :span="2">
+        <el-descriptions-item label="镜像 / 版本" :span="isMobile ? 1 : 2">
           {{ detail.image }}:{{ detail.tag }}
         </el-descriptions-item>
         <el-descriptions-item label="实时通道">
@@ -588,13 +759,23 @@ onBeforeUnmount(() => {
         <el-descriptions-item label="开始时间">
           {{ detail.started_at || "-" }}
         </el-descriptions-item>
-        <el-descriptions-item label="结束时间" :span="2">
+        <el-descriptions-item label="结束时间" :span="isMobile ? 1 : 2">
           {{ detail.finished_at || "-" }}
         </el-descriptions-item>
       </el-descriptions>
 
-      <!-- 日志输出区：level=error 的行有红色可辨识样式 -->
-      <div ref="logBoxRef" class="log-box">
+      <!-- 移动端：自动滚动开关（暂停后新日志不再强制拉到底部） -->
+      <div v-if="isMobile" class="mobile-log-bar">
+        <span class="mobile-log-state">
+          {{ autoScroll ? "自动滚动中" : "自动滚动已暂停" }}
+        </span>
+        <el-button size="small" plain class="mobile-log-toggle" @click="toggleAutoScroll">
+          {{ autoScroll ? "暂停滚动" : "继续滚动" }}
+        </el-button>
+      </div>
+
+      <!-- 日志输出区：等宽字体；level=error 的行有红色可辨识样式 -->
+      <div ref="logBoxRef" class="log-box" :class="{ 'log-box--mobile': isMobile }">
         <div
           v-for="(logItem, index) in logs"
           :key="logItem.id > 0 ? logItem.id : `synthetic-${index}`"
@@ -617,11 +798,45 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   align-items: center;
 }
+.panel-header--mobile {
+  gap: 8px;
+}
 .panel-filters {
   display: flex;
   gap: 8px;
   align-items: center;
 }
+.panel-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+/* #region 移动端筛选 */
+.mobile-filters {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+/* 移动端钩子下拉占满剩余宽度，状态下拉为固定文案按钮 */
+.mobile-hook-select {
+  flex: 1;
+  min-width: 0;
+
+  :deep(.el-select__wrapper) {
+    min-height: 44px;
+  }
+}
+.mobile-refresh-btn {
+  min-height: 44px;
+}
+.mobile-status-btn {
+  min-height: 44px;
+  padding: 0 12px;
+}
+.mobile-status-caret {
+  margin-left: 4px;
+}
+/* #endregion */
 .filter-select {
   width: 140px;
 }
@@ -651,6 +866,39 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* 移动端详情：标签列不换行，避免「触发来源」被压成两行 */
+.detail-desc--mobile {
+  :deep(.el-descriptions__label) {
+    min-width: 88px;
+    white-space: nowrap;
+  }
+}
+/* 移动端全屏详情：剩余高度全部留给日志区，等宽字体；dvh 兼容移动浏览器地址栏 */
+.log-box--mobile {
+  height: calc(100vh - 380px);
+  min-height: 220px;
+}
+@supports (height: 100dvh) {
+  .log-box--mobile {
+    height: calc(100dvh - 380px);
+  }
+}
+/* #region 移动端日志工具栏 */
+.mobile-log-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.mobile-log-state {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.mobile-log-toggle {
+  min-height: 44px;
+}
+/* #endregion */
 .log-line--error {
   color: var(--el-color-danger);
   font-weight: 600;

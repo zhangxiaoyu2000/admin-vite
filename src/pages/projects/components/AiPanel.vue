@@ -7,6 +7,7 @@ import ProgressCards from "@/pages/dashboard/components/collab/ProgressCards.vue
  * - 内容：本项目开发进度（复用首页进度卡片，传项目名只展示本项目）+ 需求分析聊天室入口
  * - 失败态：ai-collab 接口不可用时只影响本区（进度卡片自身显示「加载失败」+ 重试），详情页主体不受影响
  * - 项目名为空（目录树解析失败等）时只提示，不阻断详情页
+ * - 移动端（<992px）：标题与按钮纵向排列、入口按钮全宽（触摸目标 ≥44px）；桌面端保持标题左/按钮右
  */
 
 defineProps<{
@@ -30,7 +31,7 @@ function openChat(projectName: string) {
   <div class="ai-panel">
     <div class="section-header">
       <span class="section-title">AI 开发</span>
-      <el-button v-if="project" size="small" type="primary" @click="openChat(project)">
+      <el-button v-if="project" size="small" type="primary" class="chat-btn" @click="openChat(project)">
         进入聊天室
       </el-button>
     </div>
@@ -51,5 +52,19 @@ function openChat(projectName: string) {
 .section-title {
   font-size: 15px;
   font-weight: 600;
+}
+
+// 移动端（<992px）：标题与入口按钮纵向排列，按钮全宽；桌面端保持左右布局
+@media (max-width: 991px) {
+  .section-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .chat-btn {
+    width: 100%;
+    min-height: 44px;
+    margin-left: 0;
+  }
 }
 </style>

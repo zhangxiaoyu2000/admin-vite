@@ -91,6 +91,16 @@ export const constantRoutes: RouteRecordRaw[] = [
           title: "项目详情",
           hidden: true
         }
+      },
+      {
+        // 「我的」聚合页：移动端底部 TabBar 入口；桌面端不展示（隐藏路由）
+        path: "mine",
+        component: () => import("@/pages/mine/index.vue"),
+        name: "Mine",
+        meta: {
+          title: "我的",
+          hidden: true
+        }
       }
     ]
   }

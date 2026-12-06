@@ -1,23 +1,29 @@
 <script lang="ts" setup>
 import type * as Cd from "@@/apis/cd/type"
 import { formatDateTime } from "@@/utils/datetime"
+import { MoreFilled } from "@element-plus/icons-vue"
 
 /**
  * 项目目录页的项目条目（网格卡片 / 列表行两种形态）
  * - 入口：目录页内容区，按视图模式传 layout="card" | "row"
  * - 展示：名称、类型徽标、技术栈（最多 3 个 + 省略数）、私有标记、钩子数、最近部署状态与时间
  * - 点击整条 emit("open")，由目录页跳转 /projects/:id；组件自身不取数据
+ * - 移动端（showActions）：右上角「更多操作」下拉代替右键，emit("action", 命令) 由目录页分派
  */
 const props = defineProps<{
   /** 树中项目条目（含部署概要 summary） */
   project: Cd.ProjectItem
   /** 展示形态：card 网格卡片 / row 列表行 */
   layout: "card" | "row"
+  /** 是否显示「更多操作」下拉（移动端无右键时开启） */
+  showActions?: boolean
 }>()
 
 const emit = defineEmits<{
   /** 点击条目（进入项目详情） */
   open: []
+  /** 更多操作选中的命令（与右键菜单命令一致：open-project / edit-project / delete-project） */
+  action: [command: string]
 }>()
 
 /** 类型徽标文案：mono 单体 / distributed 分布式 */
@@ -55,15 +61,47 @@ const deployTime = computed(() => {
 
 /** 钩子数（summary 缺失时按 0 展示） */
 const hooksCount = computed(() => props.project.summary?.hooks_count ?? 0)
+
+/** 「更多操作」选项：与目录页右键的项目菜单保持一致 */
+const ACTION_OPTIONS = [
+  { command: "open-project", label: "进入详情" },
+  { command: "edit-project", label: "编辑" },
+  { command: "delete-project", label: "删除", danger: true }
+]
+
+/** 下拉选中：命令原样上抛，由目录页复用右键命令分派 */
+function onAction(command: unknown) {
+  emit("action", String(command))
+}
 </script>
 
 <template>
   <div v-if="props.layout === 'card'" class="project-card" @click="emit('open')">
     <div class="card-head">
       <span class="project-name" :title="props.project.name">{{ props.project.name }}</span>
-      <el-tag size="small" :type="typeTagType" effect="plain">
-        {{ typeLabel }}
-      </el-tag>
+      <div class="card-head-right">
+        <el-tag size="small" :type="typeTagType" effect="plain">
+          {{ typeLabel }}
+        </el-tag>
+        <el-dropdown v-if="props.showActions" class="entry-more" trigger="click" placement="bottom-end" @command="onAction">
+          <span class="entry-more-trigger" aria-label="更多操作" role="button" tabindex="0" @click.stop>
+            <el-icon :size="16">
+              <MoreFilled />
+            </el-icon>
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="option in ACTION_OPTIONS"
+                :key="option.command"
+                :command="option.command"
+              >
+                <span :class="{ 'entry-action-danger': option.danger }">{{ option.label }}</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
     </div>
     <div class="card-tech">
       <el-tag v-for="tech in visibleTech" :key="tech" size="small" type="info" effect="plain">
@@ -87,7 +125,7 @@ const hooksCount = computed(() => props.project.summary?.hooks_count ?? 0)
     </div>
   </div>
 
-  <div v-else class="project-row" @click="emit('open')">
+  <div v-else class="project-row" :class="{ 'with-actions': props.showActions }" @click="emit('open')">
     <span class="project-name" :title="props.project.name">{{ props.project.name }}</span>
     <el-tag size="small" :type="typeTagType" effect="plain">
       {{ typeLabel }}
@@ -113,6 +151,24 @@ const hooksCount = computed(() => props.project.summary?.hooks_count ?? 0)
     <div v-else class="row-deploy deploy-never">
       从未部署
     </div>
+    <el-dropdown v-if="props.showActions" class="entry-more" trigger="click" placement="bottom-end" @command="onAction">
+      <span class="entry-more-trigger" aria-label="更多操作" role="button" tabindex="0" @click.stop>
+        <el-icon :size="16">
+          <MoreFilled />
+        </el-icon>
+      </span>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item
+            v-for="option in ACTION_OPTIONS"
+            :key="option.command"
+            :command="option.command"
+          >
+            <span :class="{ 'entry-action-danger': option.danger }">{{ option.label }}</span>
+          </el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
   </div>
 </template>
 
@@ -139,6 +195,31 @@ const hooksCount = computed(() => props.project.summary?.hooks_count ?? 0)
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.card-head-right {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+.entry-more {
+  flex-shrink: 0;
+}
+.entry-more-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  color: var(--el-text-color-secondary);
+  border-radius: 4px;
+  &:hover {
+    color: var(--el-color-primary);
+    background-color: var(--el-fill-color);
+  }
+}
+.entry-action-danger {
+  color: var(--el-color-danger);
 }
 .project-name {
   overflow: hidden;
@@ -215,5 +296,43 @@ const hooksCount = computed(() => props.project.summary?.hooks_count ?? 0)
   gap: 6px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+.project-row.with-actions {
+  grid-template-columns: minmax(130px, 1.2fr) 64px minmax(120px, 1.6fr) 56px 56px minmax(130px, 1fr) 36px;
+}
+
+// 移动端（<992px）：列表行改为纵向单列，触屏无右键用右上角更多操作
+@media (max-width: 991px) {
+  .project-card {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+  .project-row {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 48px 12px 14px;
+  }
+  .project-row .entry-more {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+  }
+  .entry-more-trigger {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .project-name {
+    font-size: 15px;
+  }
+  .row-tech {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .row-deploy {
+    justify-content: flex-start;
+  }
 }
 </style>

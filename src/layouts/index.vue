@@ -4,7 +4,7 @@ import { useLayoutMode } from "@@/composables/useLayoutMode"
 import { useWatermark } from "@@/composables/useWatermark"
 import { getCssVar, setCssVar } from "@@/utils/css"
 import { useSettingsStore } from "@/pinia/stores/settings"
-import { Assistant, RightPanel, Settings } from "./components"
+import { AppTabBar, Assistant, RightPanel, Settings } from "./components"
 import { useResize } from "./composables/useResize"
 import LeftMode from "./modes/LeftMode.vue"
 import LeftTopMode from "./modes/LeftTopMode.vue"
@@ -29,7 +29,8 @@ const cssVarName = "--v3-tagsview-height"
 const v3TagsviewHeight = getCssVar(cssVarName)
 
 watchEffect(() => {
-  showTagsView.value ? setCssVar(cssVarName, v3TagsviewHeight) : setCssVar(cssVarName, "0px")
+  // 移动端不展示 TagsView，其高度同样归零，保证侧边栏 Logo 与 Header 高度一致
+  showTagsView.value && !isMobile.value ? setCssVar(cssVarName, v3TagsviewHeight) : setCssVar(cssVarName, "0px")
 })
 // #endregion
 
@@ -42,18 +43,27 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div>
+  <div class="layout-root">
     <!-- 左侧模式 -->
     <LeftMode v-if="isLeft || isMobile" />
     <!-- 顶部模式 -->
     <TopMode v-else-if="isTop" />
     <!-- 混合模式 -->
     <LeftTopMode v-else-if="isLeftTop" />
-    <!-- 右侧设置面板 -->
-    <RightPanel v-if="showSettings">
+    <!-- 右侧设置面板（移动端隐藏桌面辅助入口） -->
+    <RightPanel v-if="showSettings && !isMobile">
       <Settings />
     </RightPanel>
     <!-- 全局悬浮 AI 助手（与 RightPanel 平级，三种布局模式与移动端共用同一实例） -->
     <Assistant />
+    <!-- 移动端底部导航（仅 isMobile 时渲染） -->
+    <AppTabBar />
   </div>
 </template>
+
+<style lang="scss" scoped>
+// 底部 TabBar 高度，供 AppMain 预留底部空间与 Assistant 避让使用
+.layout-root {
+  --v3-tabbar-height: 50px;
+}
+</style>

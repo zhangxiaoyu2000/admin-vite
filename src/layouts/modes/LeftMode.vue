@@ -15,6 +15,9 @@ const settingsStore = useSettingsStore()
 
 const { showTagsView, fixedHeader } = storeToRefs(settingsStore)
 
+/** 标签栏仅在桌面端展示，移动端隐藏该桌面辅助入口 */
+const visibleTagsView = computed(() => showTagsView.value && !isMobile.value)
+
 /** 定义计算属性 layoutClasses，用于控制布局的类名 */
 const layoutClasses = computed(() => {
   return {
@@ -39,11 +42,11 @@ function handleClickOutside() {
     <!-- 左侧边栏 -->
     <Sidebar class="sidebar-container" />
     <!-- 主容器 -->
-    <div :class="{ 'has-tags-view': showTagsView }" class="main-container">
+    <div :class="{ 'has-tags-view': visibleTagsView }" class="main-container">
       <!-- 头部导航栏和标签栏 -->
       <div :class="{ 'fixed-header': fixedHeader }" class="layout-header">
         <NavigationBar />
-        <TagsView v-show="showTagsView" />
+        <TagsView v-if="visibleTagsView" />
       </div>
       <!-- 页面主体内容 -->
       <AppMain class="app-main" />
@@ -146,12 +149,18 @@ $transition-time: 0.35s;
   .sidebar-container {
     transition: transform $transition-time;
     width: var(--v3-sidebar-width);
+    // 抽屉侧边栏避让刘海/状态栏
+    padding-top: env(safe-area-inset-top);
   }
   .main-container {
     margin-left: 0px;
   }
   .fixed-header {
     width: 100%;
+  }
+  // 顶部导航额外预留安全区高度（NavigationBar 内已做 safe-area-inset-top 内边距）
+  .fixed-header + .app-main {
+    padding-top: calc(var(--v3-navigationbar-height) + env(safe-area-inset-top));
   }
   &.open-sidebar {
     position: fixed;

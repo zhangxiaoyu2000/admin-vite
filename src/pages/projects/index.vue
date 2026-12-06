@@ -1,12 +1,14 @@
 <script lang="ts" setup>
 import type * as Cd from "@@/apis/cd/type"
 import { createFolderApi, deleteFolderApi, deleteProjectApi, getTreeApi, updateFolderApi } from "@@/apis/cd"
+import { useDevice } from "@@/composables/useDevice"
 import { CacheKey } from "@@/constants/cache-key"
-import { Grid, List } from "@element-plus/icons-vue"
+import { FolderOpened, Grid, List } from "@element-plus/icons-vue"
 import ProjectContextMenu from "./components/ProjectContextMenu.vue"
 import ProjectDialog from "./components/ProjectDialog.vue"
 import ProjectDirTree from "./components/ProjectDirTree.vue"
 import ProjectEntry from "./components/ProjectEntry.vue"
+import ProjectFolderDialog from "./components/ProjectFolderDialog.vue"
 
 /**
  * 项目目录页（文件管理器风格：左侧内容区 + 右侧常驻目录树）
@@ -14,9 +16,14 @@ import ProjectEntry from "./components/ProjectEntry.vue"
  * - 数据：GET /v1/cd/tree 一次拉取文件夹树与项目，本地做目录过滤；文件夹/项目 CRUD 后静默刷新
  * - 交互：右侧树选文件夹过滤内容区；网格/列表切换与树折叠状态持久化到 localStorage
  * - 右键：自定义浮层，空白处新建文件夹/项目，文件夹可重命名/删除/新建项目，项目可编辑/删除/进详情
+ * - 移动端（<992px）：右侧常驻树改为「文件夹抽屉 + 面包屑」，内容区单列；无右键，
+ *   文件夹/项目条目改用「更多操作」下拉，文件夹名称弹窗与项目弹窗全屏
  * - 失败态：首次加载失败展示「加载失败 + 重试」并清空数据；操作后的静默刷新失败保留旧数据
  */
 const router = useRouter()
+
+// 移动端判定与 useResize 共用同一断点（<992px），桌面端分支保持原样
+const { isMobile } = useDevice()
 
 // #region 数据加载
 
@@ -122,18 +129,21 @@ const folderMap = computed(() => {
 /** 当前文件夹节点（选中项已不存在时为 null） */
 const currentFolder = computed(() => (selectedFolderId.value === null ? null : folderMap.value.get(selectedFolderId.value) ?? null))
 
-/** 当前目录面包屑：沿 parent_id 上溯，防止脏数据成环 */
-const directoryTitle = computed(() => {
-  const names: string[] = []
+/** 当前目录路径（根 → 当前）：沿 parent_id 上溯，防止脏数据成环 */
+const folderPath = computed(() => {
+  const path: Cd.FolderNode[] = []
   const visited = new Set<number>()
   let node = currentFolder.value
   while (node && !visited.has(node.id)) {
     visited.add(node.id)
-    names.unshift(node.name)
+    path.unshift(node)
     node = node.parent_id === null ? null : folderMap.value.get(node.parent_id) ?? null
   }
-  return names.length ? names.join(" / ") : "全部项目"
+  return path
 })
+
+/** 当前目录面包屑文案（桌面端标题）：层级用「 / 」连接，根目录显示「全部项目」 */
+const directoryTitle = computed(() => (folderPath.value.length ? folderPath.value.map(node => node.name).join(" / ") : "全部项目"))
 
 /** 当前文件夹及其所有后代的 ID 集合（选中文件夹时只展示这些目录下的项目） */
 const descendantFolderIds = computed(() => {
@@ -166,10 +176,10 @@ function syncSelection() {
   }
 }
 
-/** 空态文案：整棵目录为空时提示右键新建 */
+/** 空态文案：整棵目录为空时提示新建入口（桌面右键 / 移动端顶部按钮） */
 const emptyText = computed(() => {
   if (!tree.value.folders.length && !tree.value.projects.length) {
-    return "暂无文件夹与项目，可在空白处右键新建文件夹"
+    return isMobile.value ? "暂无文件夹与项目，可点击右上角「新建」创建" : "暂无文件夹与项目，可在空白处右键新建文件夹"
   }
   return "当前目录暂无项目"
 })
@@ -228,8 +238,11 @@ const menuOptions = computed<MenuOption[]>(() => {
   ]
 })
 
-/** 打开菜单：记录目标并把坐标限制在视口内，避免菜单被裁切 */
+/** 打开菜单：记录目标并把坐标限制在视口内，避免菜单被裁切；移动端统一不弹浮层 */
 function openMenu(target: MenuTarget, x: number, y: number) {
+  if (isMobile.value) {
+    return
+  }
   menuTarget.value = target
   const estimatedHeight = menuOptions.value.length * 32 + 12
   menuX.value = Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8))
@@ -266,28 +279,82 @@ onBeforeUnmount(() => {
 // 路由切换时收起菜单（从项目节点跳详情前也会主动关闭）
 watch(() => router.currentRoute.value.path, closeMenu)
 
-function onSelectFolder(id: number | null) {
-  selectedFolderId.value = id
+// #region 移动端抽屉与条目「更多操作」
+
+/** 移动端文件夹抽屉可见性（桌面端不使用） */
+const drawerVisible = ref(false)
+
+/** 打开移动端文件夹抽屉 */
+function openDrawer() {
+  drawerVisible.value = true
 }
 
+/** 从抽屉选择文件夹：选中后收起抽屉，回到内容区 */
+function onSelectFolder(id: number | null) {
+  selectedFolderId.value = id
+  if (isMobile.value) {
+    drawerVisible.value = false
+  }
+}
+
+/** 移动端项目条目的「更多操作」：复用右键菜单命令分派，保证两端动作一致 */
+function onProjectAction(project: Cd.ProjectItem, command: unknown) {
+  menuTarget.value = { kind: "project", project }
+  handleMenuSelect(String(command))
+}
+
+/** 移动端文件夹条目的「更多操作」：抽屉内完成重命名/删除/新建项目 */
+function onFolderAction(payload: { folder?: Cd.FolderNode, project?: Cd.ProjectItem, command: string }) {
+  drawerVisible.value = false
+  if (payload.folder) {
+    menuTarget.value = { kind: "folder", folder: payload.folder }
+  } else if (payload.project) {
+    menuTarget.value = { kind: "project", project: payload.project }
+  }
+  handleMenuSelect(payload.command)
+}
+
+/** 移动端顶部「新建」下拉：新建文件夹/新建项目与桌面右键空白处一致 */
+function onMobileCreate(command: unknown) {
+  handleMenuSelect(String(command))
+}
+
+// #endregion
+
 function onOpenProject(project: Cd.ProjectItem) {
+  if (isMobile.value) {
+    drawerVisible.value = false
+  }
   openProjectDetail(project)
 }
 
 function onFolderMenu(payload: { folder: Cd.FolderNode, x: number, y: number }) {
+  // 移动端无右键：忽略树节点右键，统一走行内「更多操作」下拉
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "folder", folder: payload.folder }, payload.x, payload.y)
 }
 
 function onProjectMenu(payload: { project: Cd.ProjectItem, x: number, y: number }) {
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "project", project: payload.project }, payload.x, payload.y)
 }
 
 function onBlankMenu(payload: { x: number, y: number }) {
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "blank" }, payload.x, payload.y)
 }
 
-/** 内容区空白处右键：与树空白处一致，按当前选中文件夹新建 */
+/** 内容区空白处右键：与树空白处一致，按当前选中文件夹新建；移动端不弹菜单 */
 function onContentContextMenu(event: MouseEvent) {
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "blank" }, event.clientX, event.clientY)
 }
 
@@ -313,7 +380,7 @@ const dialogProject = ref<Cd.ProjectItem | null>(null)
 /** 打开新建项目：未选文件夹时提示先选择（契约要求项目必须归属文件夹） */
 function openCreateProject(folderId: number | null) {
   if (!folderId) {
-    ElMessage.warning("请先在右侧目录树选择文件夹")
+    ElMessage.warning(isMobile.value ? "请先通过「选择目录」选择文件夹" : "请先在右侧目录树选择文件夹")
     return
   }
   expandFolder(folderId)
@@ -340,52 +407,100 @@ function onDialogSuccess() {
 
 // #region 文件夹与项目的右键动作
 
-/** 新建文件夹：创建到当前选中文件夹，未选中=根级 */
+/** 新建文件夹到当前选中文件夹，未选中=根级；移动端改用全屏命名弹窗 */
+async function createFolder(name: string) {
+  const parentId = selectedFolderId.value
+  try {
+    await createFolderApi({ name, parent_id: parentId })
+    if (parentId !== null) {
+      expandFolder(parentId)
+    }
+    ElMessage.success("创建文件夹成功")
+    await load(true)
+  } catch {
+    // 拦截器已弹错（重名、父文件夹不存在等），保留当前视图
+  }
+}
+
+/** 重命名文件夹：名称未变化时直接跳过，避免无意义请求 */
+async function renameFolder(folder: Cd.FolderNode, name: string) {
+  if (name === folder.name) {
+    return
+  }
+  try {
+    await updateFolderApi(folder.id, { name })
+    ElMessage.success("重命名成功")
+    await load(true)
+  } catch {
+    // 拦截器已弹错（重名等）
+  }
+}
+
+// 移动端全屏命名弹窗：桌面端仍用 ElMessageBox.prompt，保持原交互
+const folderDialogVisible = ref(false)
+
+const folderDialogMode = ref<"create" | "rename">("create")
+
+const folderDialogName = ref("")
+
+/** 重命名目标（新建时为 null） */
+const folderDialogTarget = ref<Cd.FolderNode | null>(null)
+
+/** 新建文件夹：移动端打开全屏弹窗，桌面端沿用 prompt */
 function promptCreateFolder() {
+  if (isMobile.value) {
+    folderDialogMode.value = "create"
+    folderDialogName.value = ""
+    folderDialogTarget.value = null
+    folderDialogVisible.value = true
+    return
+  }
   ElMessageBox.prompt("请输入文件夹名称", "新建文件夹", {
     confirmButtonText: "确定",
     cancelButtonText: "取消",
     inputPlaceholder: "如：平台服务",
     inputValidator: (value: string) => (value && value.trim() ? true : "文件夹名称不能为空")
-  }).then(async ({ value }) => {
+  }).then(({ value }) => {
     const name = (value ?? "").trim()
     if (!name) {
       return
     }
-    const parentId = selectedFolderId.value
-    try {
-      await createFolderApi({ name, parent_id: parentId })
-      if (parentId !== null) {
-        expandFolder(parentId)
-      }
-      ElMessage.success("创建文件夹成功")
-      await load(true)
-    } catch {
-      // 拦截器已弹错（重名、父文件夹不存在等），保留当前视图
-    }
+    createFolder(name)
   }).catch(() => {})
 }
 
-/** 重命名文件夹 */
+/** 重命名文件夹：移动端打开全屏弹窗，桌面端沿用 prompt */
 function promptRenameFolder(folder: Cd.FolderNode) {
+  if (isMobile.value) {
+    folderDialogMode.value = "rename"
+    folderDialogName.value = folder.name
+    folderDialogTarget.value = folder
+    folderDialogVisible.value = true
+    return
+  }
   ElMessageBox.prompt("请输入新的文件夹名称", "重命名文件夹", {
     confirmButtonText: "确定",
     cancelButtonText: "取消",
     inputValue: folder.name,
     inputValidator: (value: string) => (value && value.trim() ? true : "文件夹名称不能为空")
-  }).then(async ({ value }) => {
+  }).then(({ value }) => {
     const name = (value ?? "").trim()
-    if (!name || name === folder.name) {
+    if (!name) {
       return
     }
-    try {
-      await updateFolderApi(folder.id, { name })
-      ElMessage.success("重命名成功")
-      await load(true)
-    } catch {
-      // 拦截器已弹错（重名等）
-    }
+    renameFolder(folder, name)
   }).catch(() => {})
+}
+
+/** 全屏命名弹窗确认：按模式分派到创建/重命名 */
+function onFolderDialogConfirm(name: string) {
+  if (folderDialogMode.value === "create") {
+    createFolder(name)
+    return
+  }
+  if (folderDialogTarget.value) {
+    renameFolder(folderDialogTarget.value, name)
+  }
 }
 
 /** 删除文件夹：非空由后端 400 提示（需先清空子文件夹与项目） */
@@ -479,11 +594,29 @@ function handleMenuSelect(command: string) {
         <div class="page-header">
           <div class="page-title">
             <span>项目目录</span>
-            <span class="page-tip">右侧目录树选择文件夹，右键可新建 / 编辑 / 删除</span>
+            <span v-if="!isMobile" class="page-tip">右侧目录树选择文件夹，右键可新建 / 编辑 / 删除</span>
           </div>
-          <el-button size="small" :loading="loading" @click="load()">
-            刷新
-          </el-button>
+          <div class="header-actions">
+            <!-- 移动端无右键：顶部「新建」下拉承担新建文件夹/项目入口 -->
+            <el-dropdown v-if="isMobile" trigger="click" placement="bottom-end" @command="onMobileCreate">
+              <el-button size="small" type="primary">
+                新建
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="create-folder">
+                    新建文件夹
+                  </el-dropdown-item>
+                  <el-dropdown-item command="create-project">
+                    新建项目
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button size="small" :loading="loading" @click="load()">
+              刷新
+            </el-button>
+          </div>
         </div>
       </template>
 
@@ -491,20 +624,39 @@ function handleMenuSelect(command: string) {
         <!-- 左侧内容区：网格/列表切换 + 当前目录过滤结果 -->
         <section class="content-area" @contextmenu.prevent="onContentContextMenu">
           <div class="content-header">
-            <div class="dir-info">
+            <!-- 移动端：面包屑显示当前目录，点击祖先层级可直接切换 -->
+            <div v-if="isMobile" class="dir-info mobile">
+              <el-breadcrumb class="dir-breadcrumb" separator="/">
+                <el-breadcrumb-item>
+                  <span class="crumb-link" @click="onSelectFolder(null)">全部项目</span>
+                </el-breadcrumb-item>
+                <el-breadcrumb-item v-for="(node, index) in folderPath" :key="node.id">
+                  <span v-if="index === folderPath.length - 1" class="crumb-current">{{ node.name }}</span>
+                  <span v-else class="crumb-link" @click="onSelectFolder(node.id)">{{ node.name }}</span>
+                </el-breadcrumb-item>
+              </el-breadcrumb>
+              <span class="dir-count">{{ visibleProjects.length }} 个项目</span>
+            </div>
+            <div v-else class="dir-info">
               <span class="dir-name" :title="directoryTitle">{{ directoryTitle }}</span>
               <span class="dir-count">{{ visibleProjects.length }} 个项目</span>
             </div>
-            <el-radio-group v-model="viewMode" size="small">
-              <el-radio-button value="grid">
-                <el-icon><Grid /></el-icon>
-                网格
-              </el-radio-button>
-              <el-radio-button value="list">
-                <el-icon><List /></el-icon>
-                列表
-              </el-radio-button>
-            </el-radio-group>
+            <div class="content-actions">
+              <el-button v-if="isMobile" size="small" @click="openDrawer">
+                <el-icon><FolderOpened /></el-icon>
+                选择目录
+              </el-button>
+              <el-radio-group v-model="viewMode" size="small">
+                <el-radio-button value="grid">
+                  <el-icon><Grid /></el-icon>
+                  网格
+                </el-radio-button>
+                <el-radio-button value="list">
+                  <el-icon><List /></el-icon>
+                  列表
+                </el-radio-button>
+              </el-radio-group>
+            </div>
           </div>
 
           <div class="content-body">
@@ -522,7 +674,9 @@ function handleMenuSelect(command: string) {
                 :key="project.id"
                 :project="project"
                 layout="card"
+                :show-actions="isMobile"
                 @open="onOpenProject(project)"
+                @action="command => onProjectAction(project, command)"
               />
             </div>
             <div v-else class="project-list">
@@ -531,14 +685,16 @@ function handleMenuSelect(command: string) {
                 :key="project.id"
                 :project="project"
                 layout="row"
+                :show-actions="isMobile"
                 @open="onOpenProject(project)"
+                @action="command => onProjectAction(project, command)"
               />
             </div>
           </div>
         </section>
 
-        <!-- 右侧常驻目录树 -->
-        <aside class="tree-panel">
+        <!-- 右侧常驻目录树（桌面端） -->
+        <aside v-if="!isMobile" class="tree-panel">
           <ProjectDirTree
             :folders="tree.folders"
             :projects="tree.projects"
@@ -557,6 +713,31 @@ function handleMenuSelect(command: string) {
       </div>
     </el-card>
 
+    <!-- 移动端文件夹抽屉：复用目录树组件，行内「更多操作」代替右键 -->
+    <el-drawer
+      v-if="isMobile"
+      v-model="drawerVisible"
+      title="选择目录"
+      direction="rtl"
+      size="82%"
+      body-class="dir-drawer-body"
+    >
+      <ProjectDirTree
+        :folders="tree.folders"
+        :projects="tree.projects"
+        :selected-folder-id="selectedFolderId"
+        :collapsed-ids="collapsedIds"
+        :failed="failed"
+        :show-actions="true"
+        :show-header="false"
+        @select-folder="onSelectFolder"
+        @open-project="onOpenProject"
+        @toggle-folder="toggleFolder"
+        @row-action="onFolderAction"
+        @retry="load()"
+      />
+    </el-drawer>
+
     <!-- 自定义右键浮层 -->
     <ProjectContextMenu
       :visible="menuVisible"
@@ -566,13 +747,22 @@ function handleMenuSelect(command: string) {
       @select="handleMenuSelect"
     />
 
-    <!-- 创建/编辑项目弹窗（既有组件，只读复用） -->
+    <!-- 创建/编辑项目弹窗（既有组件，只读复用；移动端由组件内部全屏） -->
     <ProjectDialog
       v-model="dialogVisible"
       :mode="dialogMode"
       :folder-id="dialogFolderId"
       :project="dialogProject"
       @success="onDialogSuccess"
+    />
+
+    <!-- 移动端文件夹命名弹窗（新建/重命名，全屏） -->
+    <ProjectFolderDialog
+      v-if="isMobile"
+      v-model="folderDialogVisible"
+      :mode="folderDialogMode"
+      :initial-name="folderDialogName"
+      @confirm="onFolderDialogConfirm"
     />
   </div>
 </template>
@@ -601,6 +791,12 @@ function handleMenuSelect(command: string) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.header-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
 }
 .page-title {
   display: flex;
@@ -641,6 +837,38 @@ function handleMenuSelect(command: string) {
   gap: 8px;
   min-width: 0;
 }
+.dir-info.mobile {
+  align-items: center;
+  flex: 1;
+  overflow: hidden;
+}
+.dir-breadcrumb {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  :deep(.el-breadcrumb__inner) {
+    font-weight: 400;
+  }
+  :deep(.el-breadcrumb__item) {
+    float: none;
+    display: inline-flex;
+  }
+}
+.crumb-link {
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+.crumb-current {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.content-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+}
 .dir-name {
   overflow: hidden;
   font-size: 14px;
@@ -676,5 +904,73 @@ function handleMenuSelect(command: string) {
   width: 280px;
   min-height: 0;
   border-left: 1px solid var(--el-border-color-light);
+}
+
+// 抽屉内容区：去掉默认内边距，交给目录树自身滚动
+:global(.dir-drawer-body) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+// 移动端（<992px，与 useResize 断点一致）：抽屉 + 面包屑、内容单列
+@media (max-width: 991px) {
+  .project-dir-page {
+    height: auto;
+    min-height: 0;
+  }
+  .page-card {
+    :deep(.el-card__body) {
+      display: block;
+      min-height: 0;
+    }
+  }
+  .page-header {
+    flex-wrap: wrap;
+  }
+  .page-title {
+    font-size: 16px;
+  }
+  // 标题旁说明在窄屏会把标题挤成多行，移动端隐藏
+  .page-tip {
+    display: none;
+  }
+  .header-actions :deep(.el-button),
+  .content-actions :deep(.el-button) {
+    min-height: 44px;
+  }
+  .dir-layout {
+    display: block;
+  }
+  .content-area {
+    padding: 12px;
+    overflow: visible;
+  }
+  .content-header {
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  // 面包屑独占一行，操作按钮换行到下一行，避免互相挤压被裁切
+  .dir-info.mobile {
+    flex-basis: 100%;
+    width: 100%;
+  }
+  .content-body {
+    overflow: visible;
+  }
+  // 网格卡片：窄屏 1 列，宽屏（≥600px）2 列
+  .project-grid {
+    grid-template-columns: 1fr;
+  }
+  .project-list {
+    gap: 10px;
+  }
+}
+
+@media (min-width: 600px) and (max-width: 991px) {
+  .project-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 </style>

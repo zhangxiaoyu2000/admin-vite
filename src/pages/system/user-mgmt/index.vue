@@ -1,18 +1,38 @@
 <script lang="ts" setup>
 import type { RoleItem } from "@@/apis/roles/type"
 import type { UpdateUserRequestData, UserItem } from "@@/apis/system/type"
+import type { MobileCardAction, MobileCardField, MobileCardItem, MobileCardStatusMap } from "@@/components/MobileCardList/type"
 import type { FormInstance, FormRules } from "element-plus"
 import { rolesApi } from "@@/apis/roles"
 import { createUserApi, updateUserApi, updateUserPasswordApi, updateUserRolesApi, usersApi } from "@@/apis/system"
+import MobileCardList from "@@/components/MobileCardList/index.vue"
+import { useDevice } from "@@/composables/useDevice"
+import { checkPermission } from "@@/utils/permission"
+import { ArrowDown } from "@element-plus/icons-vue"
 
+/**
+ * 用户管理（系统管理 → 用户）
+ * - 入口：/system/user-mgmt（要求 config 权限）；数据来自 GET /users 全量列表，角色下拉复用 GET /roles
+ * - 能力：新增用户、编辑基本信息与启停、行内启停、重置密码、分配角色
+ * - 桌面端（>=992px）：保持既有表格与行内操作按钮，交互不变
+ * - 移动端（isMobile）：
+ *   - 表格改为 MobileCardList 单列卡片（主信息：显示名/用户名 + 状态徽标，附加：用户名/角色/创建时间）
+ *   - 操作「编辑 / 重置密码」直出，其余（分配角色、启用/停用）收进「更多」
+ *   - 搜索与状态筛选收进可折叠面板，分页改用组件内置的简化分页（全量数据前端筛选与分页）
+ *   - 新增 / 编辑 / 重置密码 / 分配角色弹窗全屏，标签置顶、字段全宽、按钮 ≥44px
+ */
 const loading = ref(false)
 
 const list = ref<UserItem[]>([])
+
+/** 非静默加载失败标记：移动端由 MobileCardList 展示失败态与重试入口 */
+const failed = ref(false)
 
 // 刷新列表；silent 为 true 时用于操作成功后的静默重拉（不显示 loading，失败时保留旧数据）
 async function load(silent = false) {
   if (!silent) {
     loading.value = true
+    failed.value = false
   }
   try {
     list.value = await usersApi()
@@ -20,6 +40,7 @@ async function load(silent = false) {
     // 拦截器已自动弹错；非静默加载失败时列表置空，静默刷新失败保留旧数据
     if (!silent) {
       list.value = []
+      failed.value = true
     }
   } finally {
     loading.value = false
@@ -244,12 +265,146 @@ async function submitAssignRoles() {
   }
 }
 
+// #region 移动端：设备判定、筛选、分页与卡片配置
+const { isMobile } = useDevice()
+
+/** 折叠筛选面板是否展开（默认收起，首屏以列表为主） */
+const filtersOpen = ref(false)
+
+/** 关键字：匹配用户名 / 显示名 / 角色 */
+const keyword = ref("")
+
+/** 状态筛选：all 全部 / "1" 启用 / "0" 停用 */
+const statusFilter = ref<"all" | "1" | "0">("all")
+
+/** 移动端分页（GET /users 返回全量数据，故在前端筛选后分页） */
+const mobilePage = ref(1)
+
+const mobilePageSize = 10
+
+// 权限与桌面端 v-permission 一致：无权限的操作不下发到卡片
+const canUpdate = computed(() => checkPermission(["user:update"]))
+
+const canResetPassword = computed(() => checkPermission(["user:reset_password"]))
+
+const canAssignRoles = computed(() => checkPermission(["user:assign_roles"]))
+
+/** GROUP_CONCAT 的角色串（"admin,viewer"）转展示文案，无角色时给出明确提示 */
+function rolesText(row: UserItem) {
+  return row.roles ? String(row.roles).split(",").join("、") : "无角色"
+}
+
+/** 按关键字与状态过滤后的行数据；关键字为空且状态为全部时即为全量列表 */
+const filteredUsers = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  return list.value.filter((user) => {
+    if (statusFilter.value !== "all" && String(user.status) !== statusFilter.value) {
+      return false
+    }
+    if (!kw) {
+      return true
+    }
+    const haystack = [user.username, user.display_name, user.roles ?? ""].map(text => String(text ?? "").toLowerCase())
+    return haystack.some(text => text.includes(kw))
+  })
+})
+
+const mobileTotal = computed(() => filteredUsers.value.length)
+
+/** 当前页切片：MobileCardList 只负责展示，切片在本页完成 */
+const mobileItems = computed(() => {
+  const start = (mobilePage.value - 1) * mobilePageSize
+  return filteredUsers.value.slice(start, start + mobilePageSize) as unknown as MobileCardItem[]
+})
+
+/** 状态徽标：文案与配色同表格 el-tag（1 启用 / 0 停用） */
+const mobileStatusMap: MobileCardStatusMap = {
+  1: { text: "启用", type: "success" },
+  0: { text: "停用", type: "danger" }
+}
+
+/** 主信息取显示名，缺省回退用户名，避免卡片标题为空 */
+function mobileTitle(item: MobileCardItem) {
+  const user = item as unknown as UserItem
+  return user.display_name || user.username
+}
+
+/** 卡片附加字段：用户名 / 角色 / 创建时间（复用列表返回字段，不新增接口字段） */
+const mobileFields: MobileCardField[] = [
+  { label: "用户名", getter: item => (item as unknown as UserItem).username },
+  { label: "角色", getter: item => rolesText(item as unknown as UserItem) },
+  { label: "创建时间", key: "created_at" }
+]
+
+/** 卡片操作：前 2 个直出（编辑 / 重置密码），其余进「更多」（分配角色 / 启用停用） */
+const mobileActions = computed<MobileCardAction[]>(() => {
+  const actions: MobileCardAction[] = []
+  if (canUpdate.value) {
+    actions.push({ key: "edit", label: "编辑" })
+  }
+  if (canResetPassword.value) {
+    actions.push({ key: "reset", label: "重置密码" })
+  }
+  if (canAssignRoles.value) {
+    actions.push({ key: "assign", label: "分配角色" })
+  }
+  if (canUpdate.value) {
+    // 行状态不同导致按钮文案不同，文案固定为「启用/停用」，由状态徽标指示当前状态
+    actions.push({ key: "toggle", label: "启用/停用", disabled: togglingId.value !== null })
+  }
+  return actions
+})
+
+// 筛选条件变化回到第一页，避免停留在越界页码上看到空列表
+watch([keyword, statusFilter], () => {
+  mobilePage.value = 1
+})
+
+// 数据变化（刷新 / 筛选）后收敛页码到合法范围
+watch(mobileTotal, (total) => {
+  const maxPage = Math.max(1, Math.ceil(total / mobilePageSize))
+  if (mobilePage.value > maxPage) {
+    mobilePage.value = maxPage
+  }
+})
+
+function resetFilters() {
+  keyword.value = ""
+  statusFilter.value = "all"
+}
+
+function handleMobilePageChange(target: number) {
+  mobilePage.value = target
+}
+
+/** 卡片操作分发：item 为 MobileCardList 的宽松行类型，转回 UserItem 复用桌面端逻辑 */
+function handleMobileAction(key: string, item: MobileCardItem) {
+  const user = item as unknown as UserItem
+  if (key === "edit") {
+    openEditDialog(user)
+    return
+  }
+  if (key === "reset") {
+    openResetPwdDialog(user)
+    return
+  }
+  if (key === "assign") {
+    openAssignRolesDialog(user)
+    return
+  }
+  if (key === "toggle") {
+    toggleStatus(user)
+  }
+}
+// #endregion
+
 onMounted(() => load())
 </script>
 
 <template>
   <div class="app-container">
-    <el-card shadow="never">
+    <!-- 桌面端：保持原有表格与行内操作 -->
+    <el-card v-if="!isMobile" shadow="never">
       <template #header>
         <div class="card-header">
           <span>用户管理</span>
@@ -310,9 +465,86 @@ onMounted(() => load())
       </div>
     </el-card>
 
+    <!-- 移动端：折叠搜索 / 筛选 + 单列卡片 + 简化分页 -->
+    <div v-else class="user-mobile">
+      <div class="mobile-head">
+        <h2 class="mobile-title">
+          用户管理
+        </h2>
+        <span class="mobile-count">共 {{ mobileTotal }} 人</span>
+      </div>
+
+      <div class="mobile-ops">
+        <el-button v-permission="['user:create']" type="primary" class="mobile-op-btn" @click="openCreateDialog">
+          新增用户
+        </el-button>
+        <el-button class="mobile-op-btn" :loading="loading" @click="load()">
+          刷新
+        </el-button>
+      </div>
+
+      <!-- 搜索与筛选默认收起，点开才占空间 -->
+      <el-button class="mobile-filter-toggle" @click="filtersOpen = !filtersOpen">
+        {{ filtersOpen ? "收起搜索 / 筛选" : "搜索 / 筛选" }}
+        <el-icon class="mobile-filter-icon" :class="{ 'is-open': filtersOpen }">
+          <ArrowDown />
+        </el-icon>
+      </el-button>
+
+      <el-collapse-transition>
+        <div v-show="filtersOpen" class="mobile-filters">
+          <el-input v-model="keyword" clearable placeholder="搜索用户名 / 显示名 / 角色" aria-label="搜索用户" />
+          <el-select v-model="statusFilter" placeholder="状态" aria-label="按状态筛选">
+            <el-option label="全部状态" value="all" />
+            <el-option label="启用" value="1" />
+            <el-option label="停用" value="0" />
+          </el-select>
+          <el-button class="mobile-filter-reset" @click="resetFilters">
+            重置筛选
+          </el-button>
+        </div>
+      </el-collapse-transition>
+
+      <MobileCardList
+        :items="mobileItems"
+        :loading="loading"
+        :failed="failed"
+        :total="mobileTotal"
+        :page="mobilePage"
+        :page-size="mobilePageSize"
+        :title-getter="mobileTitle"
+        :fields="mobileFields"
+        status-key="status"
+        :status-map="mobileStatusMap"
+        :actions="mobileActions"
+        :max-visible-actions="2"
+        empty-text="暂无用户"
+        @page-change="handleMobilePageChange"
+        @retry="load()"
+        @action="handleMobileAction"
+      />
+
+      <div class="tips">
+        保护规则：不能停用自己由后端校验（400 兜底）；角色变更后需重新登录生效（JWT 既有机制）。
+      </div>
+    </div>
+
     <!-- 新增用户 -->
-    <el-dialog v-model="createUserVisible" title="新增用户" width="480px" destroy-on-close>
-      <el-form ref="createFormRef" :model="createForm" :rules="createFormRules" label-width="90px">
+    <el-dialog
+      v-model="createUserVisible"
+      title="新增用户"
+      :width="isMobile ? '100%' : '480px'"
+      :fullscreen="isMobile"
+      destroy-on-close
+      class="user-dialog"
+    >
+      <el-form
+        ref="createFormRef"
+        :model="createForm"
+        :rules="createFormRules"
+        :label-width="isMobile ? undefined : '90px'"
+        :label-position="isMobile ? 'top' : 'right'"
+      >
         <el-form-item label="用户名" prop="username">
           <el-input v-model="createForm.username" placeholder="3~64 个字符，全局唯一" />
         </el-form-item>
@@ -332,18 +564,31 @@ onMounted(() => load())
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="createUserVisible = false">
-          取消
-        </el-button>
-        <el-button type="primary" :loading="submitting" @click="submitCreate">
-          确定
-        </el-button>
+        <div class="dialog-footer">
+          <el-button @click="createUserVisible = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="submitting" @click="submitCreate">
+            确定
+          </el-button>
+        </div>
       </template>
     </el-dialog>
 
     <!-- 编辑基本信息与启停 -->
-    <el-dialog v-model="editUserVisible" title="编辑用户" width="480px" destroy-on-close>
-      <el-form :model="editForm" label-width="90px">
+    <el-dialog
+      v-model="editUserVisible"
+      title="编辑用户"
+      :width="isMobile ? '100%' : '480px'"
+      :fullscreen="isMobile"
+      destroy-on-close
+      class="user-dialog"
+    >
+      <el-form
+        :model="editForm"
+        :label-width="isMobile ? undefined : '90px'"
+        :label-position="isMobile ? 'top' : 'right'"
+      >
         <el-form-item label="用户名">
           <el-input :model-value="editingUsername" disabled />
         </el-form-item>
@@ -365,35 +610,63 @@ onMounted(() => load())
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editUserVisible = false">
-          取消
-        </el-button>
-        <el-button type="primary" :loading="submitting" @click="submitEdit">
-          保存
-        </el-button>
+        <div class="dialog-footer">
+          <el-button @click="editUserVisible = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="submitting" @click="submitEdit">
+            保存
+          </el-button>
+        </div>
       </template>
     </el-dialog>
 
     <!-- 重置密码 -->
-    <el-dialog v-model="resetPwdVisible" :title="`重置密码 - ${editingUsername}`" width="420px" destroy-on-close>
-      <el-form ref="resetPwdFormRef" :model="resetPwdForm" :rules="resetPwdFormRules" label-width="90px">
+    <el-dialog
+      v-model="resetPwdVisible"
+      :title="`重置密码 - ${editingUsername}`"
+      :width="isMobile ? '100%' : '420px'"
+      :fullscreen="isMobile"
+      destroy-on-close
+      class="user-dialog"
+    >
+      <el-form
+        ref="resetPwdFormRef"
+        :model="resetPwdForm"
+        :rules="resetPwdFormRules"
+        :label-width="isMobile ? undefined : '90px'"
+        :label-position="isMobile ? 'top' : 'right'"
+      >
         <el-form-item label="新密码" prop="new_password">
           <el-input v-model="resetPwdForm.new_password" type="password" show-password placeholder="至少 6 位" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="resetPwdVisible = false">
-          取消
-        </el-button>
-        <el-button type="primary" :loading="submitting" @click="submitResetPwd">
-          确定
-        </el-button>
+        <div class="dialog-footer">
+          <el-button @click="resetPwdVisible = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="submitting" @click="submitResetPwd">
+            确定
+          </el-button>
+        </div>
       </template>
     </el-dialog>
 
     <!-- 分配角色 -->
-    <el-dialog v-model="assignRolesVisible" :title="`分配角色 - ${editingUsername}`" width="480px" destroy-on-close>
-      <el-form :model="assignForm" label-width="90px">
+    <el-dialog
+      v-model="assignRolesVisible"
+      :title="`分配角色 - ${editingUsername}`"
+      :width="isMobile ? '100%' : '480px'"
+      :fullscreen="isMobile"
+      destroy-on-close
+      class="user-dialog"
+    >
+      <el-form
+        :model="assignForm"
+        :label-width="isMobile ? undefined : '90px'"
+        :label-position="isMobile ? 'top' : 'right'"
+      >
         <el-form-item label="角色">
           <el-select v-model="assignForm.roles" :loading="rolesLoading" multiple placeholder="可多选，清空后提交表示移除全部角色" class="w-full">
             <el-option v-for="role in roleOptions" :key="role.name" :label="role.name" :value="role.name" />
@@ -404,12 +677,14 @@ onMounted(() => load())
         角色变更后需重新登录生效（JWT 既有机制）。
       </div>
       <template #footer>
-        <el-button @click="assignRolesVisible = false">
-          取消
-        </el-button>
-        <el-button type="primary" :loading="submitting" @click="submitAssignRoles">
-          确定
-        </el-button>
+        <div class="dialog-footer">
+          <el-button @click="assignRolesVisible = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="submitting" @click="submitAssignRoles">
+            确定
+          </el-button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -428,5 +703,99 @@ onMounted(() => load())
   margin-top: 12px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+// #region 移动端
+.user-mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+.mobile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mobile-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.mobile-count {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.mobile-ops {
+  display: flex;
+  gap: 8px;
+}
+// 触摸目标 ≥44px，按钮均分一行
+.mobile-op-btn {
+  flex: 1;
+  min-height: 44px;
+  margin: 0;
+}
+.mobile-filter-toggle {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+}
+.mobile-filter-icon {
+  margin-left: 4px;
+  transition: transform 0.2s;
+  &.is-open {
+    transform: rotate(180deg);
+  }
+}
+.mobile-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+}
+.mobile-filter-reset {
+  min-height: 44px;
+  margin: 0;
+}
+// #endregion
+
+// 全屏弹窗（移动端）：头尾固定，仅表单主体滚动，提交按钮始终可见
+:global(.user-dialog.is-fullscreen) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+:global(.user-dialog.is-fullscreen .el-dialog__header),
+:global(.user-dialog.is-fullscreen .el-dialog__footer) {
+  flex-shrink: 0;
+}
+:global(.user-dialog.is-fullscreen .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 991px) {
+  // 移动端表单控件触摸目标 ≥44px
+  :global(.user-dialog .el-input__wrapper),
+  :global(.user-dialog .el-select__wrapper) {
+    min-height: 44px;
+  }
+  // 弹窗底部按钮全宽、均分，便于单手点击
+  .dialog-footer {
+    display: flex;
+    gap: 8px;
+    .el-button {
+      flex: 1;
+      min-height: 44px;
+      margin: 0;
+    }
+  }
 }
 </style>

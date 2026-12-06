@@ -1,7 +1,10 @@
 <script lang="ts" setup>
+import { useDevice } from "@@/composables/useDevice"
 import { useSettingsStore } from "@/pinia/stores/settings"
 import { useTagsViewStore } from "@/pinia/stores/tags-view"
 import { Footer } from "../index"
+
+const { isMobile } = useDevice()
 
 const tagsViewStore = useTagsViewStore()
 
@@ -9,7 +12,7 @@ const settingsStore = useSettingsStore()
 </script>
 
 <template>
-  <section class="app-main">
+  <section class="app-main" :class="{ 'is-mobile': isMobile }">
     <div class="app-scrollbar">
       <!-- key 采用 route.path 和 route.fullPath 有着不同的效果，大多数时候 path 更通用 -->
       <router-view v-slot="{ Component, route }">
@@ -45,6 +48,13 @@ const settingsStore = useSettingsStore()
   flex-direction: column;
   .app-container-grow {
     flex-grow: 1;
+  }
+}
+
+// 移动端为底部 TabBar 预留空间，避免页面内容被遮挡
+.is-mobile {
+  .app-scrollbar {
+    padding-bottom: calc(var(--v3-tabbar-height, 50px) + env(safe-area-inset-bottom));
   }
 }
 </style>

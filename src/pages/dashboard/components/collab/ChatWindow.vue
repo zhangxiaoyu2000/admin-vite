@@ -1,8 +1,10 @@
 <script lang="ts" setup>
 import type { AiChatItem, AiChatMessageItem, AiChatMessageKind, AiChatMessageRole, AiChatStatus } from "@@/apis/ai/type"
 import { closeAiChatApi, listAiChatMessagesApi } from "@@/apis/ai"
+import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
 import { getToken } from "@@/utils/local-storage"
+import { ArrowLeft } from "@element-plus/icons-vue"
 import MarkdownContent from "./MarkdownContent.vue"
 
 /**
@@ -16,6 +18,8 @@ import MarkdownContent from "./MarkdownContent.vue"
  *   只有 send 抛错才标记失败并允许重试/删除
  * - 失败态：历史加载失败可重试且不隐藏已收到消息；连接断开显示重连提示
  * - closed 会话只读：只看历史不可发送；关闭按钮对 open 会话展示，非创建者由后端 403 兜底
+ * - 移动端（<992px）：整屏固定面板（顶部避让导航栏、底部避让 TabBar 与安全区），标题栏提供返回列表；
+ *   软键盘弹起时按 visualViewport 抬升面板并滚到最新消息；输入区固定在面板底部
  */
 
 const props = defineProps<{
@@ -28,7 +32,11 @@ const emit = defineEmits<{
   activity: []
   /** 会话状态变化（关闭成功/服务端通知关闭） */
   chatUpdated: [chatId: number, status: AiChatStatus]
+  /** 移动端返回会话列表（桌面端不展示该入口） */
+  back: []
 }>()
+
+const { isMobile } = useDevice()
 
 /** WS 帧结构（服务端错误帧带 code/message，持久化帧可能带 id） */
 interface ChatFrame {
@@ -111,6 +119,39 @@ function scrollToBottom() {
     const el = listRef.value
     if (el) el.scrollTop = el.scrollHeight
   })
+}
+
+/** 移动端软键盘遮挡高度（px）：iOS 不缩小布局视口，需要按 visualViewport 手动抬升面板 */
+const keyboardOffset = ref(0)
+
+/** 面板上的 CSS 变量，交给移动端样式用 max() 同时避让 TabBar 与软键盘 */
+const keyboardStyle = computed(() => `--chat-keyboard-offset: ${keyboardOffset.value}px`)
+
+function syncKeyboardOffset() {
+  if (!isMobile.value) {
+    keyboardOffset.value = 0
+    return
+  }
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const offset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop))
+  if (offset === keyboardOffset.value) return
+  keyboardOffset.value = offset
+  // 键盘弹起后面板变矮，保持最新消息可见
+  if (offset > 0) scrollToBottom()
+}
+
+function bindViewportEvents() {
+  window.addEventListener("resize", syncKeyboardOffset)
+  window.visualViewport?.addEventListener("resize", syncKeyboardOffset)
+  window.visualViewport?.addEventListener("scroll", syncKeyboardOffset)
+}
+
+function unbindViewportEvents() {
+  window.removeEventListener("resize", syncKeyboardOffset)
+  window.visualViewport?.removeEventListener("resize", syncKeyboardOffset)
+  window.visualViewport?.removeEventListener("scroll", syncKeyboardOffset)
+  keyboardOffset.value = 0
 }
 
 function showTyping() {
@@ -593,12 +634,20 @@ watch(() => props.chat.status, (value) => {
   if (value === "closed" && !closed.value) applyClosed()
 })
 
+// 切回桌面端时清掉软键盘偏移，避免遗留 fixed 面板位置
+watch(isMobile, (mobile) => {
+  if (!mobile) keyboardOffset.value = 0
+})
+
 watch([() => messages.value.length, () => pending.value.length, typing], () => {
   scrollToBottom()
 })
 
+onMounted(bindViewportEvents)
+
 onBeforeUnmount(() => {
   activeChatId = null
+  unbindViewportEvents()
   closeSocket()
   clearTyping()
   clearReconnectTimer()
@@ -615,10 +664,22 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-card shadow="never" class="chat-window">
+  <el-card shadow="never" class="chat-window" :style="keyboardStyle">
     <template #header>
       <div class="head">
         <div class="head-main">
+          <button
+            v-if="isMobile"
+            type="button"
+            class="head-back"
+            aria-label="返回会话列表"
+            @click="emit('back')"
+          >
+            <el-icon :size="16">
+              <ArrowLeft />
+            </el-icon>
+            <span>会话列表</span>
+          </button>
           <span class="title" :title="chat.title">{{ chat.title || `会话 #${chat.id}` }}</span>
           <el-tag size="small" type="info" :title="chat.project">
             {{ chat.project }}
@@ -659,6 +720,8 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="!closed && !connectError && waiting" class="banner banner-info">
       等待 AI 接入：消息已发出，AI 上线后会按队列处理。
+      <!-- 移动端面板空间紧张，明确给出「对方离线」文案，避免只看标题栏小标签 -->
+      <span v-if="isMobile && !peerOnline" class="banner-sub">对方离线，重新上线后自动继续。</span>
     </div>
 
     <div ref="listRef" class="messages">
@@ -804,12 +867,35 @@ onBeforeUnmount(() => {
         white-space: nowrap;
       }
     }
+    // 移动端返回列表入口（桌面端不渲染）
+    .head-back {
+      display: flex;
+      flex-shrink: 0;
+      align-items: center;
+      gap: 2px;
+      min-height: 32px;
+      padding: 0 4px;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1;
+      color: var(--el-color-primary);
+      cursor: pointer;
+      background: transparent;
+      border: none;
+      outline: none;
+      -webkit-tap-highlight-color: transparent;
+    }
   }
   .banner {
     padding: 6px 10px;
     font-size: 12px;
     line-height: 1.5;
     border-radius: 6px;
+  }
+  .banner-sub {
+    display: block;
+    margin-top: 2px;
+    opacity: 0.85;
   }
   .banner-info {
     color: var(--el-color-primary);
@@ -942,6 +1028,80 @@ onBeforeUnmount(() => {
     border-top: 1px solid var(--el-border-color-lighter);
     .el-textarea {
       flex: 1;
+    }
+  }
+}
+
+/* 移动端：整屏面板，标题栏带返回、气泡最大 85%、输入区贴在面板底部（桌面端样式不受影响） */
+@media (max-width: 991px) {
+  .chat-window {
+    position: fixed;
+    // 顶部避让固定导航栏与刘海；底部同时避让 TabBar + 安全区与软键盘，两者取最大值
+    top: calc(var(--v3-navigationbar-height) + env(safe-area-inset-top));
+    right: 0;
+    bottom: max(calc(var(--v3-tabbar-height, 50px) + env(safe-area-inset-bottom)), var(--chat-keyboard-offset, 0px));
+    left: 0;
+    z-index: 900;
+    height: auto;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    :deep(.el-card__header) {
+      padding: 6px 10px;
+    }
+    :deep(.el-card__body) {
+      gap: 6px;
+      // 底部间距交给 composer，避免安全区被重复计算
+      padding: 8px 10px 0;
+    }
+    .head {
+      align-items: flex-start;
+      > .el-button {
+        flex-shrink: 0;
+      }
+      .head-main .title {
+        max-width: 100%;
+        font-size: 14px;
+      }
+    }
+    .messages {
+      padding: 2px;
+    }
+    .message {
+      gap: 6px;
+      margin-bottom: 10px;
+      .avatar {
+        width: 26px;
+        height: 26px;
+        font-size: 11px;
+      }
+      // 气泡最大宽度 85%
+      .bubble-wrap {
+        min-width: 0;
+        max-width: 85%;
+      }
+      // question 选项按钮全宽纵向排列，触摸高度 ≥44px
+      .options {
+        flex-direction: column;
+        align-items: stretch;
+        .el-button {
+          width: 100%;
+          min-height: 44px;
+          margin-left: 0;
+        }
+      }
+    }
+    // 输入区贴底：文本框全宽，发送按钮独立成行全宽
+    .composer {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      padding: 8px 0;
+      .el-button {
+        width: 100%;
+        min-height: 44px;
+        margin-left: 0;
+      }
     }
   }
 }

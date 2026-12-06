@@ -1,7 +1,11 @@
 <script lang="ts" setup>
+import type { MobileCardAction, MobileCardField, MobileCardItem } from "@@/components/MobileCardList/type"
 import type { FormInstance, FormRules } from "element-plus"
 import type * as Permissions from "@/common/apis/permissions/type"
 import type * as Roles from "@/common/apis/roles/type"
+import MobileCardList from "@@/components/MobileCardList/index.vue"
+import { useDevice } from "@@/composables/useDevice"
+import { checkPermission } from "@@/utils/permission"
 import { permissionsApi } from "@/common/apis/permissions"
 import { createRoleApi, deleteRoleApi, rolesApi, updateRoleApi, updateRolePermissionsApi } from "@/common/apis/roles"
 import PermissionGroupPicker from "./components/PermissionGroupPicker.vue"
@@ -12,20 +16,35 @@ import PermissionGroupPicker from "./components/PermissionGroupPicker.vue"
  * - admin 角色不做前端保护（删除 / 分配权限均可点），失败依赖后端 400 detail 中文提示
  * - 权限选择用 PermissionGroupPicker 按菜单 / 按钮 / 接口三组勾选，提交仍为权限名数组
  * - 错误提示由拦截器统一弹出，页面 catch 只做上下文处理（保留对话框与已填内容、复位 loading、失败不刷新列表）
+ * - 桌面端（>=992px）：保持既有工具栏 + 表格 + 行内操作，交互不变
+ * - 移动端（isMobile）：
+ *   - 表格改为 MobileCardList 单列卡片（主信息：角色名，次信息：描述，附加：权限数）
+ *   - 操作「编辑 / 删除」直出（≤2），「分配权限」收进「更多」；均按 role:* 权限过滤
+ *   - 新增 / 编辑 / 分配权限弹窗全屏，标签置顶、字段全宽、按钮 ≥44px
+ *   - 权限分组选择器纵向排布、可滚动、分组可展开收起（见 PermissionGroupPicker）
  */
 
 // 角色列表
 const loading = ref(false)
 const roleList = ref<Roles.RoleItem[]>([])
 
-/** 拉取角色列表；失败置空旧数据，拦截器已弹错 */
-async function load() {
-  loading.value = true
+/** 非静默加载失败标记：移动端由 MobileCardList 展示失败态与重试入口 */
+const failed = ref(false)
+
+/** 拉取角色列表；silent 为 true 时静默重拉（不显示 loading，失败保留旧数据），非静默失败置空旧数据，拦截器已弹错 */
+async function load(silent = false) {
+  if (!silent) {
+    loading.value = true
+    failed.value = false
+  }
   try {
     roleList.value = await rolesApi()
   } catch {
-    // 失败不渲染旧数据
-    roleList.value = []
+    // 失败不渲染旧数据；静默刷新失败保留旧数据
+    if (!silent) {
+      roleList.value = []
+      failed.value = true
+    }
   } finally {
     loading.value = false
   }
@@ -89,7 +108,7 @@ async function handleCreate() {
     })
     ElMessage.success("新增角色成功")
     createVisible.value = false
-    await load()
+    await load(true)
   } catch {
     // 失败保留对话框与已填内容，拦截器已弹错
   } finally {
@@ -123,7 +142,7 @@ async function handleEdit() {
     await updateRoleApi(editForm.id, { description: editForm.description })
     ElMessage.success("保存成功")
     editVisible.value = false
-    await load()
+    await load(true)
   } catch {
     // 失败保留对话框，拦截器已弹错
   } finally {
@@ -153,7 +172,7 @@ async function handleAssign() {
     await updateRolePermissionsApi(assignRoleId.value, { permissions: [...assignPermissions.value] })
     ElMessage.success("分配权限成功")
     assignVisible.value = false
-    await load()
+    await load(true)
   } catch {
     // 失败保留对话框，拦截器已弹错
   } finally {
@@ -177,11 +196,66 @@ async function handleDelete(row: Roles.RoleItem) {
   try {
     await deleteRoleApi(row.id)
     ElMessage.success("删除成功")
-    await load()
+    await load(true)
   } catch {
     // 失败列表不刷新，拦截器已弹错
   }
 }
+
+// #region 移动端：设备判定、卡片配置与操作分发
+const { isMobile } = useDevice()
+
+// 卡片操作与桌面端权限点对齐：无权限的操作不下发到移动端卡片
+const canCreateRole = computed(() => checkPermission(["role:create"]))
+const canUpdateRole = computed(() => checkPermission(["role:update"]))
+const canDeleteRole = computed(() => checkPermission(["role:delete"]))
+const canAssignPermissions = computed(() => checkPermission(["role:assign_permissions"]))
+
+/** 角色列表不分页（GET /roles 返回全列表），移动端固定单页：页大小取列表长度避免翻页丢数据 */
+const mobilePageSize = computed(() => Math.max(roleList.value.length, 1))
+
+/** MobileCardList 的行数据类型为宽松 Record，这里仅做类型桥接，字段原样透传 */
+const mobileItems = computed(() => roleList.value as unknown as MobileCardItem[])
+
+/** 次信息：角色描述，空值行由组件自动跳过 */
+const mobileSubtitleKeys: string[] = ["description"]
+
+/** 附加字段：权限数为已绑定权限条目数（与桌面端标签数量一致） */
+const mobileFields: MobileCardField[] = [
+  { label: "权限数", getter: item => `${(item as unknown as Roles.RoleItem).permissions.length} 项` }
+]
+
+/** 卡片操作：编辑 / 删除直出（≤2），分配权限收进「更多」 */
+const mobileActions = computed<MobileCardAction[]>(() => {
+  const actions: MobileCardAction[] = []
+  if (canUpdateRole.value) {
+    actions.push({ key: "edit", label: "编辑" })
+  }
+  if (canDeleteRole.value) {
+    actions.push({ key: "delete", label: "删除", danger: true })
+  }
+  if (canAssignPermissions.value) {
+    actions.push({ key: "assign", label: "分配权限" })
+  }
+  return actions
+})
+
+/** 卡片操作分发：item 为 MobileCardList 的宽松行类型，转回 RoleItem 复用桌面端逻辑 */
+function handleMobileAction(key: string, item: MobileCardItem) {
+  const role = item as unknown as Roles.RoleItem
+  if (key === "edit") {
+    openEdit(role)
+    return
+  }
+  if (key === "delete") {
+    handleDelete(role)
+    return
+  }
+  if (key === "assign") {
+    openAssign(role)
+  }
+}
+// #endregion
 
 onMounted(() => {
   load()
@@ -191,12 +265,13 @@ onMounted(() => {
 
 <template>
   <div class="app-container">
-    <el-card shadow="never">
+    <!-- 桌面端：保持原有工具栏 + 表格与行内操作 -->
+    <el-card v-if="!isMobile" shadow="never">
       <div class="toolbar">
         <el-button type="primary" @click="openCreate">
           新增角色
         </el-button>
-        <el-button :loading="loading" @click="load">
+        <el-button :loading="loading" @click="load()">
           刷新
         </el-button>
       </div>
@@ -237,9 +312,58 @@ onMounted(() => {
       </el-table>
     </el-card>
 
+    <!-- 移动端：单列卡片 + 简化分页（角色全量列表，单页即可） -->
+    <div v-else class="role-mobile">
+      <div class="mobile-head">
+        <h2 class="mobile-title">
+          角色管理
+        </h2>
+        <span class="mobile-count">共 {{ roleList.length }} 个</span>
+      </div>
+
+      <div class="mobile-ops">
+        <el-button v-if="canCreateRole" type="primary" class="mobile-op-btn" @click="openCreate">
+          新增角色
+        </el-button>
+        <el-button class="mobile-op-btn" :loading="loading" @click="load()">
+          刷新
+        </el-button>
+      </div>
+
+      <MobileCardList
+        :items="mobileItems"
+        :loading="loading"
+        :failed="failed"
+        :total="roleList.length"
+        :page="1"
+        :page-size="mobilePageSize"
+        title-key="name"
+        :subtitle-keys="mobileSubtitleKeys"
+        :fields="mobileFields"
+        :actions="mobileActions"
+        :max-visible-actions="2"
+        empty-text="暂无角色"
+        @retry="load()"
+        @action="handleMobileAction"
+      />
+    </div>
+
     <!-- 新增角色（含权限选择，默认空数组） -->
-    <el-dialog v-model="createVisible" title="新增角色" width="600px" :close-on-click-modal="false">
-      <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="90px">
+    <el-dialog
+      v-model="createVisible"
+      title="新增角色"
+      :width="isMobile ? '100%' : '600px'"
+      :fullscreen="isMobile"
+      :close-on-click-modal="false"
+      class="role-dialog"
+    >
+      <el-form
+        ref="createFormRef"
+        :model="createForm"
+        :rules="createRules"
+        :label-width="isMobile ? undefined : '90px'"
+        :label-position="isMobile ? 'top' : 'right'"
+      >
         <el-form-item label="角色标识" prop="name">
           <el-input v-model="createForm.name" placeholder="3~64 位字母、数字或下划线，唯一" maxlength="64" />
         </el-form-item>
@@ -251,18 +375,30 @@ onMounted(() => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="createVisible = false">
-          取消
-        </el-button>
-        <el-button type="primary" :loading="createSubmitting" @click="handleCreate">
-          确定
-        </el-button>
+        <div class="dialog-footer">
+          <el-button @click="createVisible = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="createSubmitting" @click="handleCreate">
+            确定
+          </el-button>
+        </div>
       </template>
     </el-dialog>
 
     <!-- 编辑描述（name 只读，仅 description 可编辑提交） -->
-    <el-dialog v-model="editVisible" title="编辑角色描述" width="480px" :close-on-click-modal="false">
-      <el-form label-width="90px">
+    <el-dialog
+      v-model="editVisible"
+      title="编辑角色描述"
+      :width="isMobile ? '100%' : '480px'"
+      :fullscreen="isMobile"
+      :close-on-click-modal="false"
+      class="role-dialog"
+    >
+      <el-form
+        :label-width="isMobile ? undefined : '90px'"
+        :label-position="isMobile ? 'top' : 'right'"
+      >
         <el-form-item label="角色标识">
           <el-input :model-value="editForm.name" disabled />
         </el-form-item>
@@ -271,25 +407,36 @@ onMounted(() => {
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="editVisible = false">
-          取消
-        </el-button>
-        <el-button type="primary" :loading="editSubmitting" @click="handleEdit">
-          保存
-        </el-button>
+        <div class="dialog-footer">
+          <el-button @click="editVisible = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="editSubmitting" @click="handleEdit">
+            保存
+          </el-button>
+        </div>
       </template>
     </el-dialog>
 
     <!-- 分配权限（admin 行同样放行，失败依赖后端提示） -->
-    <el-dialog v-model="assignVisible" :title="`分配权限：${assignRoleName}`" width="600px" :close-on-click-modal="false">
+    <el-dialog
+      v-model="assignVisible"
+      :title="`分配权限：${assignRoleName}`"
+      :width="isMobile ? '100%' : '600px'"
+      :fullscreen="isMobile"
+      :close-on-click-modal="false"
+      class="role-dialog"
+    >
       <PermissionGroupPicker v-model="assignPermissions" :options="permList" />
       <template #footer>
-        <el-button @click="assignVisible = false">
-          取消
-        </el-button>
-        <el-button type="primary" :loading="assignSubmitting" @click="handleAssign">
-          确定
-        </el-button>
+        <div class="dialog-footer">
+          <el-button @click="assignVisible = false">
+            取消
+          </el-button>
+          <el-button type="primary" :loading="assignSubmitting" @click="handleAssign">
+            确定
+          </el-button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -305,5 +452,74 @@ onMounted(() => {
 }
 .cell-muted {
   color: var(--el-text-color-placeholder);
+}
+
+// #region 移动端
+.role-mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+.mobile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mobile-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.mobile-count {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.mobile-ops {
+  display: flex;
+  gap: 8px;
+}
+// 触摸目标 ≥44px，按钮均分一行
+.mobile-op-btn {
+  flex: 1;
+  min-height: 44px;
+  margin: 0;
+}
+// #endregion
+
+// 全屏弹窗（移动端）：头尾固定，仅表单主体滚动，提交按钮始终可见
+:global(.role-dialog.is-fullscreen) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+:global(.role-dialog.is-fullscreen .el-dialog__header),
+:global(.role-dialog.is-fullscreen .el-dialog__footer) {
+  flex-shrink: 0;
+}
+:global(.role-dialog.is-fullscreen .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 991px) {
+  // 移动端表单控件触摸目标 ≥44px
+  :global(.role-dialog .el-input__wrapper),
+  :global(.role-dialog .el-textarea__inner) {
+    min-height: 44px;
+  }
+  // 弹窗底部按钮全宽、均分，便于单手点击
+  .dialog-footer {
+    display: flex;
+    gap: 8px;
+    .el-button {
+      flex: 1;
+      min-height: 44px;
+      margin: 0;
+    }
+  }
 }
 </style>

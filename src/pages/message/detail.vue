@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { NotificationDetail } from "@@/apis/notifications/type"
 import { markNotificationReadApi, notificationDetailApi } from "@@/apis/notifications"
+import { useDevice } from "@@/composables/useDevice"
 import { healthTagType, severityTagType } from "@@/utils/format"
 
 /**
@@ -8,9 +9,13 @@ import { healthTagType, severityTagType } from "@@/utils/format"
  * - 路由 /message/:id，从消息中心/消息下拉进入
  * - 进入即并行调详情 + 标记已读（markRead 失败不阻塞渲染）
  * - alert 渲染触发原因 / AI 分析 / 建议，system 渲染原文，均附原始 content 折叠
+ * - 移动端（isMobile）：内容区铺满单列、去掉卡片边框，字段纵向排列，返回按钮全宽 ≥44px；
+ *   桌面端布局与交互保持不变
  */
 const route = useRoute()
 const router = useRouter()
+
+const { isMobile } = useDevice()
 
 const loading = ref(false)
 const failed = ref(false)
@@ -77,12 +82,14 @@ watch(() => route.params.id, (nv, ov) => {
 </script>
 
 <template>
-  <div class="app-container">
+  <div class="app-container" :class="{ 'detail-mobile': isMobile }">
     <el-card v-loading="loading" shadow="never">
       <template #header>
         <div class="card-header">
-          <span>消息详情</span>
-          <el-button size="small" @click="goBack">返回消息中心</el-button>
+          <span class="card-title">消息详情</span>
+          <el-button size="small" class="back-btn" @click="goBack">
+            返回消息中心
+          </el-button>
         </div>
       </template>
 
@@ -90,7 +97,9 @@ watch(() => route.params.id, (nv, ov) => {
       <div v-if="failed" class="empty">
         <el-result icon="warning" title="消息不存在" sub-title="该消息可能已被删除或不存在">
           <template #extra>
-            <el-button type="primary" @click="goBack">返回消息中心</el-button>
+            <el-button type="primary" class="back-btn" @click="goBack">
+              返回消息中心
+            </el-button>
           </template>
         </el-result>
       </div>
@@ -214,4 +223,64 @@ watch(() => route.params.id, (nv, ov) => {
     border-radius: 6px;
   }
 }
+
+// #region 移动端：全屏单列、按钮与内容适配
+.detail-mobile {
+  padding: 12px;
+  // 去掉卡片边框与内边距，内容铺满可视宽度
+  :deep(.el-card) {
+    border: none;
+    background: transparent;
+    box-shadow: none;
+  }
+  :deep(.el-card__header) {
+    padding: 0 0 12px;
+    border-bottom: none;
+    background: transparent;
+  }
+  :deep(.el-card__body) {
+    padding: 0;
+  }
+  .card-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .card-title {
+    font-size: 18px;
+    font-weight: 600;
+  }
+  .back-btn {
+    flex: 1 1 100%;
+    min-height: 44px;
+    margin: 0;
+  }
+  .msg-item {
+    padding: 12px;
+    .head {
+      flex-wrap: wrap;
+      row-gap: 6px;
+      .time {
+        flex: 1 1 100%;
+        white-space: normal;
+      }
+    }
+    .detail {
+      font-size: 14px;
+      .row {
+        // 字段纵向排列，长文本不挤压
+        flex-direction: column;
+        gap: 4px;
+        .k {
+          white-space: normal;
+        }
+      }
+    }
+    .raw {
+      max-height: 50vh;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+  }
+}
+// #endregion
 </style>

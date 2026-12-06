@@ -448,15 +448,15 @@ async function ask() {
   }
 }
 
-// 窄屏适配
-@media (max-width: 768px) {
+// 窄屏适配（移动端需避让底部 TabBar 与底部安全区）
+@media (max-width: 991px) {
   .assistant-fab {
     right: 12px;
-    bottom: 12px;
+    bottom: calc(var(--v3-tabbar-height, 50px) + env(safe-area-inset-bottom) + 16px);
   }
   .assistant-window {
     right: 12px;
-    bottom: 88px;
+    bottom: calc(var(--v3-tabbar-height, 50px) + env(safe-area-inset-bottom) + 92px);
     width: calc(100vw - 24px);
   }
 }
