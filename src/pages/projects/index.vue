@@ -454,7 +454,7 @@ onMounted(() => load())
             v-else
             :data="currentProjects"
             border
-            @row-contextmenu="((row: Cd.ProjectItem, _column: unknown, event: MouseEvent) => { event.preventDefault(); openContextMenu(event, { type: 'project', project: row }) })"
+            @row-contextmenu="((row: Cd.ProjectItem, _column: unknown, event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); openContextMenu(event, { type: 'project', project: row }) })"
           >
             <el-table-column prop="name" label="项目名称" min-width="160">
               <template #default="{ row }">
