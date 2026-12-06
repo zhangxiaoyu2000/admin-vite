@@ -8,4 +8,6 @@ export class CacheKey {
   static readonly ACTIVE_THEME_NAME = `${SYSTEM_NAME}-active-theme-name-v2-key`
   static readonly VISITED_VIEWS = `${SYSTEM_NAME}-visited-views-key`
   static readonly CACHED_VIEWS = `${SYSTEM_NAME}-cached-views-key`
+  static readonly PROJECT_DIR_VIEW_MODE = `${SYSTEM_NAME}-project-dir-view-mode-key`
+  static readonly PROJECT_DIR_TREE_STATE = `${SYSTEM_NAME}-project-dir-tree-state-key`
 }
