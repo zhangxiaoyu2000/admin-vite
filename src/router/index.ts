@@ -167,7 +167,7 @@ export const dynamicRoutes: RouteRecordRaw[] = [
       title: "系统管理",
       elIcon: "Setting",
       alwaysShow: true,
-      permissions: ["config"]
+      permissions: ["config", "hosts"]
     },
     children: [
       {
