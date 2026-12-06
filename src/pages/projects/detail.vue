@@ -13,6 +13,8 @@ import HookDialog from "./components/HookDialog.vue"
  *   → AI 开发区（AiPanel：本项目进度 + 聊天室入口）→ 内嵌部署日志面板
  * - useRoute().params.id 取 projectId；非法或接口 404（项目不存在）时展示失败态
  * - 错误兜底按 dev-guide 第 10 节：拦截器统一弹错，页面 catch 只做状态处理；静默刷新失败保留旧数据
+ * - 移动端（<992px，媒体查询）：头部与区块标题纵向、按钮全宽；钩子卡片单列堆叠；
+ *   「AI 开发」区与「部署日志」面板纵向排布（AI 区在上）；桌面端保持原有顺序与布局
  */
 const route = useRoute()
 const router = useRouter()
@@ -148,7 +150,7 @@ function onHookChanged() {
 
 <template>
   <div class="app-container">
-    <el-card v-loading="loading" shadow="never">
+    <el-card v-loading="loading" shadow="never" class="detail-card">
       <template #header>
         <div class="page-header">
           <div class="page-title">
@@ -157,7 +159,7 @@ function onHookChanged() {
               {{ projectName }}
             </el-tag>
           </div>
-          <el-button size="small" @click="goBack">
+          <el-button size="small" class="back-btn" @click="goBack">
             返回项目目录
           </el-button>
         </div>
@@ -183,20 +185,25 @@ function onHookChanged() {
           </el-button>
         </div>
         <el-row v-if="hooks.length" :gutter="12">
-          <el-col v-for="hook in hooks" :key="hook.id" :xs="24" :md="12">
+          <el-col v-for="hook in hooks" :key="hook.id" :xs="24" :md="12" class="hook-col">
             <HookCard :hook="hook" @edit="openEdit(hook)" @changed="onHookChanged" />
           </el-col>
         </el-row>
         <el-empty v-else description="暂无钩子，请先创建 CD 钩子" />
 
-        <!-- AI 开发：本项目进度展示 + 聊天室入口（接口不可用时只影响本区） -->
-        <AiPanel class="ai-section" :project="aiProjectName" />
+        <!-- 移动端 AI 区与部署日志纵向排布（AI 区在上）；桌面端顺序与布局不变 -->
+        <div class="dev-sections">
+          <!-- AI 开发：本项目进度展示 + 聊天室入口（接口不可用时只影响本区） -->
+          <AiPanel class="ai-section" :project="aiProjectName" />
 
-        <!-- 内嵌部署日志面板（#38 组件，执行进度在面板查看） -->
-        <div class="section-header log-header">
-          <span class="section-title">部署日志</span>
+          <!-- 内嵌部署日志面板（#38 组件，执行进度在面板查看） -->
+          <div class="log-section">
+            <div class="section-header log-header">
+              <span class="section-title">部署日志</span>
+            </div>
+            <DeployLogPanel :project-id="projectId" />
+          </div>
         </div>
-        <DeployLogPanel :project-id="projectId" />
       </template>
     </el-card>
 
@@ -235,5 +242,54 @@ function onHookChanged() {
 .ai-section,
 .log-header {
   margin-top: 24px;
+}
+
+// 桌面端：AI 区与日志面板依次纵向占满整行（原有顺序与间距保持不变）
+.dev-sections {
+  display: block;
+}
+
+// 移动端（<992px）：抬头/区块标题纵向、按钮全宽、钩子卡片单列堆叠；
+// AI 区 → 部署日志纵向排布，钩子卡片间补纵向间距
+@media (max-width: 991px) {
+  .detail-card :deep(.el-card__body) {
+    padding: 14px;
+  }
+  .page-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .back-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+  .failed-block :deep(.el-button) {
+    width: 100%;
+    min-height: 44px;
+  }
+  .section-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .section-header .el-button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .hook-col {
+    margin-bottom: 12px;
+  }
+  .hook-col:last-child {
+    margin-bottom: 0;
+  }
+  .dev-sections {
+    display: flex;
+    flex-direction: column;
+  }
+  .ai-section,
+  .log-header {
+    margin-top: 20px;
+  }
 }
 </style>

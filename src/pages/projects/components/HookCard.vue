@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import type { HookItem } from "@@/apis/cd/type"
 import { deleteHookApi, deployHookApi, dockerInstallApi, hookCheckApi, resetHookWebhookApi } from "@@/apis/cd"
+import { useDevice } from "@@/composables/useDevice"
 
 /**
  * 钩子卡片（项目详情页 #40 的页面私有子组件，不建路由）
@@ -10,6 +11,8 @@ import { deleteHookApi, deployHookApi, dockerInstallApi, hookCheckApi, resetHook
  *   docker 未安装时的「下载安装」（dockerInstallApi）/ 编辑（emit edit）/ 删除（确认后删除）
  * - 组件内不重复弹业务错误（拦截器已统一 ElMessage.error），catch 只做 loading 收尾；
  *   删除/重置/检查等变更后 emit("changed")，由父页面静默刷新钩子列表取权威数据
+ * - 移动端（<992px，useDevice().isMobile）：信息单列、操作按钮等分全宽、复制按钮全宽，
+ *   webhook 代码块可长按选中；二次确认弹窗全屏。桌面端保持原有布局与交互
  */
 
 interface Props {
@@ -27,6 +30,12 @@ const emit = defineEmits<{
 }>()
 
 // #region 展示映射
+
+/** 设备判定：移动端信息单列 / 按钮全宽 / 确认弹窗全屏，桌面端保持原布局 */
+const { isMobile } = useDevice()
+
+/** 二次确认弹窗的 customClass：移动端全屏（ElMessageBox 挂在 body 上，需全局样式） */
+const msgBoxClass = computed(() => (isMobile.value ? "mobile-msgbox" : ""))
 
 /** last_check 展示：是否已检查过 */
 const hasCheck = computed(() => props.hook.last_check !== null)
@@ -95,7 +104,8 @@ function onDeploy() {
     cancelButtonText: "取消",
     inputValue: props.hook.tag,
     inputPattern: /\S+|^$/,
-    inputErrorMessage: "版本号不能为纯空格"
+    inputErrorMessage: "版本号不能为纯空格",
+    customClass: msgBoxClass.value
   }).then(async ({ value }) => {
     const tag = (value ?? "").trim()
     try {
@@ -135,7 +145,8 @@ function onResetWebhook() {
   ElMessageBox.confirm("重置后旧 webhook 地址立即失效，CI 中配置的地址需同步更新。确认重置？", "重置 Webhook", {
     type: "warning",
     confirmButtonText: "重置",
-    cancelButtonText: "取消"
+    cancelButtonText: "取消",
+    customClass: msgBoxClass.value
   }).then(async () => {
     try {
       await resetHookWebhookApi(props.hook.id)
@@ -158,7 +169,8 @@ function onDelete() {
   ElMessageBox.confirm(`确认删除钩子「${props.hook.name}」？删除后其 webhook 地址与部署配置一并失效。`, "删除钩子", {
     type: "warning",
     confirmButtonText: "删除",
-    cancelButtonText: "取消"
+    cancelButtonText: "取消",
+    customClass: msgBoxClass.value
   }).then(async () => {
     deleting.value = true
     try {
@@ -212,18 +224,18 @@ function onDelete() {
       </div>
     </template>
 
-    <!-- 基础配置 -->
-    <el-descriptions :column="2" size="small" border>
+    <!-- 基础配置（移动端单列，桌面端两列） -->
+    <el-descriptions :column="isMobile ? 1 : 2" size="small" border>
       <el-descriptions-item label="容器名">
         {{ hook.container_name }}
       </el-descriptions-item>
       <el-descriptions-item label="默认 tag">
         {{ hook.tag }}
       </el-descriptions-item>
-      <el-descriptions-item label="镜像仓库" :span="2">
+      <el-descriptions-item label="镜像仓库" :span="isMobile ? 1 : 2">
         {{ hook.registry }}
       </el-descriptions-item>
-      <el-descriptions-item label="检查结果" :span="2">
+      <el-descriptions-item label="检查结果" :span="isMobile ? 1 : 2">
         <template v-if="hasCheck">
           {{ hook.last_check!.registry_message }}（检查时间：{{ checkedAtText }}）
         </template>
@@ -372,6 +384,98 @@ function onDelete() {
     border-radius: 4px;
     white-space: pre-wrap;
     word-break: break-all;
+  }
+}
+
+// 移动端二次确认弹窗全屏：ElMessageBox 挂载在 body 上，scoped 失效，用全局样式；
+// 仅当弹窗带 mobile-msgbox 类（isMobile）时生效，桌面端保持默认居中弹窗
+:global(.mobile-msgbox) {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 0;
+  box-shadow: none;
+  padding-bottom: calc(var(--el-messagebox-padding-primary) + env(safe-area-inset-bottom));
+}
+:global(.mobile-msgbox .el-message-box__header) {
+  flex-shrink: 0;
+}
+:global(.mobile-msgbox .el-message-box__content) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+:global(.mobile-msgbox .el-message-box__btns) {
+  flex-shrink: 0;
+  gap: 8px;
+  margin-top: auto;
+}
+:global(.mobile-msgbox .el-message-box__btns .el-button) {
+  flex: 1;
+  min-height: 44px;
+  margin-left: 0;
+}
+
+// 移动端（<992px）：头部与操作区纵向排列，四类操作等分两列、安装按钮全宽；
+// 复制按钮全宽、代码块允许长按选中（不设 user-select: none），桌面端保持原布局
+@media (max-width: 991px) {
+  .hook-card {
+    :deep(.el-card__body) {
+      padding: 12px;
+    }
+    :deep(.el-card__header) {
+      padding: 12px;
+    }
+    .hook-header {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .hook-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      width: 100%;
+
+      .el-button {
+        width: 100%;
+        min-height: 44px;
+        margin-left: 0;
+      }
+    }
+    .install-alert {
+      :deep(.el-alert__title) {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+      }
+      .install-btn {
+        margin-left: 0;
+        min-height: 44px;
+      }
+    }
+    .webhook-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+
+      .el-button {
+        width: 100%;
+        min-height: 44px;
+        margin-left: 0;
+      }
+    }
+    .code-block {
+      -webkit-touch-callout: default;
+      -webkit-user-select: text;
+      user-select: text;
+    }
   }
 }
 </style>
