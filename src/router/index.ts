@@ -128,6 +128,27 @@ export const dynamicRoutes: RouteRecordRaw[] = [
     ]
   },
   {
+    path: "/projects",
+    component: Layouts,
+    name: "Projects",
+    meta: {
+      title: "项目目录",
+      elIcon: "Folder",
+      permissions: ["cd:manage"]
+    },
+    children: [
+      {
+        path: "",
+        component: () => import("@/pages/projects/index.vue"),
+        name: "ProjectsIndex",
+        meta: {
+          title: "项目目录",
+          permissions: ["cd:manage"]
+        }
+      }
+    ]
+  },
+  {
     path: "/system",
     component: Layouts,
     redirect: "/system/user-mgmt",
