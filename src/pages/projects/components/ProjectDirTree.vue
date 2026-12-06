@@ -117,8 +117,11 @@ function onRowClick(row: TreeRow) {
   }
 }
 
-/** 右键行：带节点与鼠标坐标上抛，由目录页生成对应菜单 */
+/** 右键行：带节点与鼠标坐标上抛，由目录页生成对应菜单；移动端（showActions）不弹右键菜单 */
 function onRowMenu(row: TreeRow, event: MouseEvent) {
+  if (props.showActions) {
+    return
+  }
   const payload = { x: event.clientX, y: event.clientY }
   if (row.kind === "folder" && row.folder) {
     emit("folderMenu", { folder: row.folder, ...payload })
@@ -129,8 +132,11 @@ function onRowMenu(row: TreeRow, event: MouseEvent) {
   }
 }
 
-/** 空白区域右键（滚动区容器），行内已 stop，不会冒泡到这里 */
+/** 空白区域右键（滚动区容器），行内已 stop，不会冒泡到这里；移动端不弹右键菜单 */
 function onBlankMenu(event: MouseEvent) {
+  if (props.showActions) {
+    return
+  }
   emit("blankMenu", { x: event.clientX, y: event.clientY })
 }
 

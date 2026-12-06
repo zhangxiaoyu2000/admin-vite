@@ -238,8 +238,11 @@ const menuOptions = computed<MenuOption[]>(() => {
   ]
 })
 
-/** 打开菜单：记录目标并把坐标限制在视口内，避免菜单被裁切 */
+/** 打开菜单：记录目标并把坐标限制在视口内，避免菜单被裁切；移动端统一不弹浮层 */
 function openMenu(target: MenuTarget, x: number, y: number) {
+  if (isMobile.value) {
+    return
+  }
   menuTarget.value = target
   const estimatedHeight = menuOptions.value.length * 32 + 12
   menuX.value = Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8))
@@ -326,19 +329,32 @@ function onOpenProject(project: Cd.ProjectItem) {
 }
 
 function onFolderMenu(payload: { folder: Cd.FolderNode, x: number, y: number }) {
+  // 移动端无右键：忽略树节点右键，统一走行内「更多操作」下拉
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "folder", folder: payload.folder }, payload.x, payload.y)
 }
 
 function onProjectMenu(payload: { project: Cd.ProjectItem, x: number, y: number }) {
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "project", project: payload.project }, payload.x, payload.y)
 }
 
 function onBlankMenu(payload: { x: number, y: number }) {
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "blank" }, payload.x, payload.y)
 }
 
-/** 内容区空白处右键：与树空白处一致，按当前选中文件夹新建 */
+/** 内容区空白处右键：与树空白处一致，按当前选中文件夹新建；移动端不弹菜单 */
 function onContentContextMenu(event: MouseEvent) {
+  if (isMobile.value) {
+    return
+  }
   openMenu({ kind: "blank" }, event.clientX, event.clientY)
 }
 
