@@ -196,6 +196,16 @@ export const dynamicRoutes: RouteRecordRaw[] = [
           title: "权限管理",
           permissions: ["config"]
         }
+      },
+      {
+        path: "host-mgmt",
+        component: () => import("@/pages/system/host-mgmt/index.vue"),
+        name: "SystemHostMgmt",
+        meta: {
+          title: "主机管理",
+          permissions: ["hosts"],
+          elIcon: "Monitor"
+        }
       }
     ]
   },
