@@ -204,4 +204,37 @@ function timeText(chat: AiChatItem) {
     }
   }
 }
+
+/* 移动端：列表作为单列视图铺满宽度，列表项/按钮满足 44px 触摸高度（桌面端不变） */
+@media (max-width: 991px) {
+  .session-list {
+    height: auto;
+    :deep(.el-card__header) {
+      padding: 8px 10px;
+    }
+    :deep(.el-card__body) {
+      padding: 8px 10px;
+      // 移动端整页滚动，列表自身不再单独出滚动条
+      overflow: visible;
+    }
+    .head {
+      flex-wrap: wrap;
+      .el-button {
+        width: 100%;
+        min-height: 44px;
+      }
+    }
+    .chat-item {
+      min-height: 44px;
+      padding: 10px 8px;
+    }
+    .state,
+    :deep(.el-empty) {
+      .el-button {
+        width: 100%;
+        min-height: 44px;
+      }
+    }
+  }
+}
 </style>
