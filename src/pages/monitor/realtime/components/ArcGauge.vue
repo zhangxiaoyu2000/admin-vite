@@ -72,6 +72,8 @@ const valueDash = computed(() => `${(ARC * pct.value) / 100} ${C}`)
   display: flex;
   flex-direction: column;
   align-items: center;
+  // 容器过窄时（移动端单列卡片）按百分比收缩，避免固定 px 宽度溢出
+  max-width: 100%;
 }
 .svg {
   width: 100%;

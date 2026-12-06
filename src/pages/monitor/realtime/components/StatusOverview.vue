@@ -1,13 +1,26 @@
 <script lang="ts" setup>
 import type { StatusSnapshot } from "@@/apis/monitor/type"
+import { useDevice } from "@@/composables/useDevice"
 import { fmtUptime } from "@@/utils/format"
 import ArcGauge from "./ArcGauge.vue"
 import NetworkTraffic from "./NetworkTraffic.vue"
 
-/** 服务器状态总览（SSE status 事件或 /analyze 采集结果） */
+/**
+ * 服务器状态总览（SSE status 事件或 /analyze 采集结果）
+ * - 桌面端（≥992px）：仪表盘与网络趋势并排、面板双列瀑布流，布局保持不变
+ * - 移动端（<992px）：仪表卡片与面板单列堆叠、Top CPU 表格改为卡片行，避免横向溢出
+ */
 const props = defineProps<{
   status: StatusSnapshot | null
 }>()
+
+const { isMobile } = useDevice()
+
+/** 移动端缩小仪表盘画布，给单列卡片留出安全边距 */
+const gaugeSize = computed(() => (isMobile.value ? 104 : 132))
+
+/** Top CPU 进程列表（桌面端表格与移动端卡片行共用） */
+const topCpu = computed(() => props.status?.processes?.top_cpu || [])
 
 /** 使用率最高的磁盘挂载点 */
 const busiestDisk = computed(() => {
@@ -69,7 +82,7 @@ const gauges = computed(() => {
     <div class="metrics-row">
       <div class="gauges">
         <div v-for="g in gauges" :key="g.key" class="gauge-card">
-          <ArcGauge :percentage="g.pct" :label="g.label" :sub="g.sub" :size="132" />
+          <ArcGauge :percentage="g.pct" :label="g.label" :sub="g.sub" :size="gaugeSize" />
         </div>
       </div>
       <NetworkTraffic class="network-traffic" :status="status" />
@@ -90,7 +103,19 @@ const gauges = computed(() => {
         </div>
         <div class="panel">
           <div class="panel-title">Top CPU 进程</div>
-          <el-table :data="status.processes?.top_cpu || []" size="small" border>
+          <!-- 移动端用卡片行替代表格，避免固定列宽把内容撑出容器 -->
+          <div v-if="isMobile" class="cpu-list">
+            <div v-for="(p, index) in topCpu" :key="index" class="cpu-item">
+              <div class="cpu-name">{{ p.name }}</div>
+              <div class="cpu-meta">
+                <span>PID {{ p.pid }}</span>
+                <span>CPU {{ p.cpu_pct }}%</span>
+                <span>MEM {{ p.mem_pct }}%</span>
+              </div>
+            </div>
+            <el-empty v-if="!topCpu.length" :image-size="40" description="无数据" />
+          </div>
+          <el-table v-else :data="topCpu" size="small" border>
             <el-table-column prop="name" label="进程" />
             <el-table-column prop="pid" label="PID" width="80" />
             <el-table-column label="CPU" width="90">
@@ -212,12 +237,6 @@ const gauges = computed(() => {
     gap: 16px;
     margin-top: 14px;
   }
-  @media (max-width: 767px) {
-    .waterfall {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0;
-    }
-  }
   .panel {
     margin-bottom: 12px;
     .panel-title {
@@ -247,6 +266,87 @@ const gauges = computed(() => {
       padding: 0 12px;
       margin-top: 7px;
       margin-bottom: 7px;
+    }
+  }
+  // 移动端 Top CPU：表格改为可换行的卡片行
+  .cpu-list {
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    overflow: hidden;
+    .cpu-item {
+      box-sizing: border-box;
+      min-height: 44px;
+      padding: 8px 12px;
+      &:not(:last-child) {
+        border-bottom: 1px solid var(--el-border-color-lighter);
+      }
+    }
+    .cpu-name {
+      font-size: 13px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .cpu-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+    }
+  }
+  // 移动端（<992px）：概览卡片与面板单列堆叠，降低触摸与溢出风险
+  @media (max-width: 991px) {
+    .host {
+      flex-direction: column;
+      gap: 6px;
+    }
+    .host-name {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 15px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+      .host-tag {
+        margin-left: 0;
+      }
+    }
+    .host-sub {
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+    }
+    .metrics-row {
+      flex-direction: column;
+      gap: 12px;
+    }
+    .gauges {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .gauge-card {
+      flex: 0 0 auto;
+      max-width: 100%;
+      min-height: 44px;
+      padding: 10px 8px;
+    }
+    .network-traffic {
+      flex: 0 0 auto;
+      width: 100%;
+    }
+    .waterfall {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .rows .row {
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      min-height: 44px;
+      b {
+        overflow-wrap: anywhere;
+      }
     }
   }
 }
