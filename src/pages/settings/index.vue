@@ -2,13 +2,16 @@
 import { Setting } from "@element-plus/icons-vue"
 import { useUserStore } from "@/pinia/stores/user"
 import AiAccountCard from "./components/AiAccountCard.vue"
+import PlatformSettings from "./components/PlatformSettings.vue"
+import SkillsMarket from "./components/SkillsMarket.vue"
 
 /**
  * 系统设置
  * - 「AI 服务账户」卡片仅 admin 角色可见，其余角色只看占位说明
- * - 只读 userStore.roles 判断权限，不修改 store，也不新增路由/菜单
- * - 移动端（<992px）：页面内卡片单列全宽、留白收窄；具体卡片适配见 AiAccountCard
- * - 本页暂无配置项表单（仅 AI 账户卡 + 占位说明），新增表单需按移动端「标签置顶、控件全宽」实现
+ * - 「技能市场」（#106）与「平台设置」（#107）为页面内区块，不新增路由/菜单；
+ *   各自的写操作由组件内部按 checkPermission 判断隐藏
+ * - 只读 userStore.roles 判断权限，不修改 store
+ * - 移动端（<992px）：页面内卡片单列全宽、留白收窄；具体卡片适配见各自组件
  */
 const userStore = useUserStore()
 
@@ -18,6 +21,8 @@ const isAiAdmin = computed(() => userStore.roles.includes("admin"))
 <template>
   <div class="app-container settings-page">
     <AiAccountCard v-if="isAiAdmin" />
+    <SkillsMarket />
+    <PlatformSettings />
     <el-card shadow="never" class="placeholder-card">
       <el-empty description="更多系统设置功能建设中">
         <template #image>
