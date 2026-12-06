@@ -130,4 +130,36 @@ function points(key: "rx" | "tx") {
 .rx { stroke: var(--el-color-primary); }
 .tx { stroke: var(--el-color-success); }
 .caption { margin-top: 8px; text-align: right; }
+
+// 移动端（<992px）：收紧留白、缩窄纵轴，让趋势图完整落在单列卡片内
+@media (max-width: 991px) {
+  .network-card {
+    padding: 12px;
+  }
+  .rates {
+    gap: 12px 24px;
+    margin: 10px 0;
+  }
+  .rate strong {
+    font-size: 18px;
+  }
+  .heading {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .plot {
+    gap: 6px;
+  }
+  .y-axis {
+    flex: 0 0 62px;
+    font-size: 10px;
+  }
+  .chart {
+    height: 80px;
+  }
+  .caption {
+    text-align: left;
+    line-height: 1.5;
+  }
+}
 </style>
