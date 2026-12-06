@@ -11,9 +11,10 @@ export interface SseLogEntry {
   data: any
 }
 
-/** progress 事件载荷（契约：与进度推送入参一致，detail 可选） */
+/** progress 事件载荷（契约：project_id 为关联键，project_name 仅展示） */
 export interface ProgressEventPayload {
-  project: string
+  project_id: number
+  project_name: string
   skill: ProgressSkill
   stage: ProgressStage
   status: ProgressStatus

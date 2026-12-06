@@ -6,21 +6,21 @@ import { useSseStore } from "@/pinia/stores/sse"
 
 /**
  * 首页进度卡片
- * - 入口：dashboard 首页（全部项目）；项目详情 AI 区（传入 project 时只展示该项目）
- * - 数据：GET /v1/progress/summary 拉取摘要，订阅 /events 的 progress 事件后刷新
- * - SSE：复用全局 sse store 的 progressVersion 信号（不另开连接，卸载不关闭全局连接）
+ * - 入口：dashboard 首页（全部项目）；项目详情 AI 区（传入 projectId 时只展示该项目）
+ * - 数据：GET /v1/progress/summary 拉取摘要（按 project_id 聚合），订阅 /events 的 progress 事件后刷新
+ * - SSE：复用全局 sse store 的 progressVersion 信号（不另开连接，卸载不关闭全局连接），按 lastProgress.project_id 判断刷新
  * - 失败态：接口失败显示「加载失败」+ 重试；SSE 静默刷新失败保留旧数据
- * - 点击卡片只 emit project-select（项目名），由宿主决定切换会话与跳转
+ * - 点击卡片只 emit project-select（项目 ID），由宿主决定切换会话与跳转；project_name 仅展示
  */
 
 const props = defineProps<{
-  /** 只展示该项目（不传 = 全部项目） */
-  project?: string
+  /** 只展示该项目 ID（不传 = 全部项目） */
+  projectId?: number
 }>()
 
 const emit = defineEmits<{
-  /** 点击卡片（参数为项目名，宿主按此切换会话列表） */
-  projectSelect: [project: string]
+  /** 点击卡片（参数为项目 ID，宿主按此切换会话列表） */
+  projectSelect: [projectId: number]
 }>()
 
 /** 卡片是否处于首次/重试加载中 */
@@ -29,7 +29,7 @@ const loading = ref(false)
 /** 接口失败态（仅在非静默加载时进入） */
 const failed = ref(false)
 
-/** 全量项目摘要（按 props.project 在展示层过滤） */
+/** 全量项目摘要（按 props.projectId 在展示层过滤） */
 const items = ref<ProgressSummaryItem[]>([])
 
 const sseStore = useSseStore()
@@ -108,10 +108,10 @@ function detailText(detail: ProgressDetail | null) {
   return parts.length ? parts.join(" · ") : "-"
 }
 
-/** 传入 project 时只展示该项目（供后续项目详情 AI 区复用） */
+/** 传入 projectId 时只展示该项目（名称仅展示，过滤用 id） */
 const visibleItems = computed(() => {
-  if (!props.project) return items.value
-  return items.value.filter(item => item.project === props.project)
+  if (props.projectId === undefined) return items.value
+  return items.value.filter(item => item.project_id === props.projectId)
 })
 // #endregion
 
@@ -159,21 +159,21 @@ onBeforeUnmount(() => {
   }
 })
 
-// 全局连接收到 progress 后递增版本号；本项目之外的事件无需刷新
+// 全局连接收到 progress 后递增版本号；本项目之外的事件无需刷新（按 project_id 匹配）
 watch(() => sseStore.progressVersion, () => {
-  const changedProject = sseStore.lastProgress?.project
-  if (props.project && changedProject && changedProject !== props.project) return
+  const changedProject = sseStore.lastProgress?.project_id
+  if (props.projectId !== undefined && changedProject !== undefined && changedProject !== props.projectId) return
   scheduleRefresh()
 })
 
 // 宿主切换项目时组件会被复用，重新拉一次保证该项目数据完整
-watch(() => props.project, () => {
+watch(() => props.projectId, () => {
   load()
 })
 // #endregion
 
 function handleSelect(item: ProgressSummaryItem) {
-  emit("projectSelect", item.project)
+  emit("projectSelect", item.project_id)
 }
 </script>
 
@@ -200,10 +200,10 @@ function handleSelect(item: ProgressSummaryItem) {
     <el-empty v-else-if="!visibleItems.length" :image-size="60" description="暂无项目进度" />
 
     <el-row v-else :gutter="12">
-      <el-col v-for="item in visibleItems" :key="item.project" :xs="24" :md="12" :lg="8">
+      <el-col v-for="item in visibleItems" :key="item.project_id" :xs="24" :md="12" :lg="8">
         <el-card shadow="hover" class="card" @click="handleSelect(item)">
           <div class="card-head">
-            <span class="project" :title="item.project">{{ item.project }}</span>
+            <span class="project" :title="item.project_name || `项目 #${item.project_id}`">{{ item.project_name || `项目 #${item.project_id}` }}</span>
             <el-tag :type="stageTagType(item.current_stage)" size="small">
               {{ stageLabel(item.current_stage) }}
             </el-tag>

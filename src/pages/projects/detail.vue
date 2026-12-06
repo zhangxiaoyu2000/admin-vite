@@ -31,11 +31,11 @@ const loading = ref(false)
 
 const failed = ref(false)
 
-/** 项目名（从目录树推导，仅用于头部展示；失败不影响页面） */
+/** 项目名（从目录树推导，仅用于头部与 AI 区展示；失败不影响页面） */
 const projectName = ref("")
 
-/** 目录树中解析到的真实项目名（解析失败为空串，供 AI 区按项目名过滤，避免占位名参与匹配） */
-const aiProjectName = ref("")
+/** AI 区使用的项目 ID（非法 id 按「全部项目」处理，不按名称兜底匹配） */
+const aiProjectId = computed(() => (Number.isNaN(projectId.value) ? undefined : projectId.value))
 
 /** 钩子列表（listHooksApi 出参） */
 const hooks = ref<HookItem[]>([])
@@ -66,17 +66,14 @@ async function load(silent = false) {
   }
 }
 
-/** 拉取目录树推导项目名（仅头部展示用，失败静默降级为「项目 #id」） */
+/** 拉取目录树推导项目名（仅展示用，失败静默降级为「项目 #id」） */
 function loadProjectName() {
   const id = projectId.value
   if (Number.isNaN(id)) return
   projectName.value = ""
-  aiProjectName.value = ""
   getTreeApi()
     .then((res) => {
-      const name = res.projects.find(p => p.id === id)?.name ?? ""
-      aiProjectName.value = name
-      projectName.value = name || `项目 #${id}`
+      projectName.value = res.projects.find(p => p.id === id)?.name || `项目 #${id}`
     })
     .catch(() => {
       projectName.value = `项目 #${id}`
@@ -194,7 +191,7 @@ function onHookChanged() {
         <!-- 移动端 AI 区与部署日志纵向排布（AI 区在上）；桌面端顺序与布局不变 -->
         <div class="dev-sections">
           <!-- AI 开发：本项目进度展示 + 聊天室入口（接口不可用时只影响本区） -->
-          <AiPanel class="ai-section" :project="aiProjectName" />
+          <AiPanel class="ai-section" :project-id="aiProjectId" :project-name="projectName" />
 
           <!-- 内嵌部署日志面板（#38 组件，执行进度在面板查看） -->
           <div class="log-section">

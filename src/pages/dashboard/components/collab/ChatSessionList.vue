@@ -5,7 +5,7 @@ import { formatDateTime } from "@@/utils/datetime"
 /**
  * 需求分析会话列表
  * - 入口：首页「进度与对话」页签的聊天区左栏
- * - 数据：父组件拉取 GET /v1/ai-chats 后传入，本组件只按项目分组与排序
+ * - 数据：父组件拉取 GET /v1/ai-chats 后传入，本组件按 project_id 分组与排序，project_name 仅展示
  * - 交互：点击会话 emit select；「新建会话」emit create；项目筛选可清除
  * - 失败态：父组件传 failed，本组件给出重试入口（错误提示由接口拦截器统一处理）
  */
@@ -17,8 +17,10 @@ const props = defineProps<{
   loading: boolean
   /** 列表是否加载失败 */
   failed: boolean
-  /** 当前筛选的项目名（不传=全部项目） */
-  project?: string
+  /** 当前筛选的项目 ID（不传=全部项目） */
+  projectId?: number
+  /** 当前筛选的项目名称（仅展示，缺失时回退「项目 #id」） */
+  projectName?: string
   /** 当前选中的会话 ID */
   selectedId: number | null
 }>()
@@ -34,16 +36,23 @@ const emit = defineEmits<{
   retry: []
 }>()
 
-/** 按项目分组，组内按最近消息时间倒序（新会话/新消息靠前） */
+/** 当前筛选项目的展示名（名称只用于展示，关联键仍是 project_id） */
+const filterLabel = computed(() => {
+  if (props.projectId === undefined) return ""
+  return props.projectName || `项目 #${props.projectId}`
+})
+
+/** 按 project_id 分组，组内按最近消息时间倒序（新会话/新消息靠前） */
 const groups = computed(() => {
-  const map = new Map<string, AiChatItem[]>()
+  const map = new Map<number, AiChatItem[]>()
   for (const chat of props.chats) {
-    const list = map.get(chat.project) || []
+    const list = map.get(chat.project_id) || []
     list.push(chat)
-    map.set(chat.project, list)
+    map.set(chat.project_id, list)
   }
-  return Array.from(map.entries()).map(([project, chats]) => ({
-    project,
+  return Array.from(map.entries()).map(([projectId, chats]) => ({
+    projectId,
+    projectName: chats.find(chat => chat.project_name)?.project_name || "",
     chats: [...chats].sort((a, b) => (b.last_message_at || "").localeCompare(a.last_message_at || ""))
   }))
 })
@@ -64,10 +73,10 @@ function timeText(chat: AiChatItem) {
           新建会话
         </el-button>
       </div>
-      <div v-if="project" class="filter">
+      <div v-if="projectId !== undefined" class="filter">
         <span class="filter-label">项目筛选</span>
-        <el-tag size="small" closable :title="project" @close="emit('clearProject')">
-          {{ project }}
+        <el-tag size="small" closable :title="filterLabel" @close="emit('clearProject')">
+          {{ filterLabel }}
         </el-tag>
       </div>
     </template>
@@ -84,7 +93,7 @@ function timeText(chat: AiChatItem) {
     <el-empty
       v-else-if="!chats.length"
       :image-size="56"
-      :description="project ? `项目「${project}」暂无会话` : '暂无会话'"
+      :description="projectId !== undefined ? `项目「${filterLabel}」暂无会话` : '暂无会话'"
     >
       <el-button size="small" type="primary" @click="emit('create')">
         新建会话
@@ -92,9 +101,9 @@ function timeText(chat: AiChatItem) {
     </el-empty>
 
     <div v-else class="groups">
-      <div v-for="group in groups" :key="group.project" class="group">
-        <div class="group-title" :title="group.project">
-          {{ group.project }}
+      <div v-for="group in groups" :key="group.projectId" class="group">
+        <div class="group-title" :title="group.projectName || `项目 #${group.projectId}`">
+          {{ group.projectName || `项目 #${group.projectId}` }}
         </div>
         <div
           v-for="chat in group.chats"
