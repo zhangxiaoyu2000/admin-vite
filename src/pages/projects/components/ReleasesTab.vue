@@ -20,7 +20,38 @@ const props = defineProps<{
   projectId: number
 }>()
 
+const router = useRouter()
+
 const { isMobile } = useDevice()
+
+/** 项目仓库（页面级预取，用于「无仓库禁用创建发版」） */
+const repos = ref<ProjectRepoItem[]>([])
+
+const repoLoaded = ref(false)
+
+const repoLoading = ref(false)
+
+/** 无仓库时禁用创建入口（仓库列表加载失败时不禁用，进弹窗后可重试） */
+const noRepo = computed(() => repoLoaded.value && repos.value.length === 0)
+
+/** 拉取项目仓库（静默失败，不阻断发版历史） */
+async function loadProjectRepos() {
+  repoLoading.value = true
+  try {
+    repos.value = await listProjectReposApi(props.projectId)
+    repoLoaded.value = true
+  } catch {
+    // 拦截器已自动弹错；加载失败不改变禁用状态，弹窗内可重试
+  } finally {
+    repoLoading.value = false
+  }
+}
+
+/** 跳转项目目录页编辑项目以绑定仓库（复用 ProjectDialog） */
+function goBindRepo() {
+  createVisible.value = false
+  router.push({ path: "/projects", query: { editProject: String(props.projectId) } })
+}
 
 // #region 状态展示映射
 
@@ -248,7 +279,10 @@ async function submitCreate() {
 
 // #endregion
 
-onMounted(() => load())
+onMounted(() => {
+  load()
+  loadProjectRepos()
+})
 
 // 同一组件实例切换项目时重置分页与详情并重新加载
 watch(() => props.projectId, () => {
@@ -257,7 +291,10 @@ watch(() => props.projectId, () => {
   hasNext.value = false
   detailVisible.value = false
   createVisible.value = false
+  repos.value = []
+  repoLoaded.value = false
   load()
+  loadProjectRepos()
 })
 </script>
 
@@ -269,11 +306,30 @@ watch(() => props.projectId, () => {
         <el-button size="small" :loading="loading" @click="load()">
           刷新
         </el-button>
-        <el-button size="small" type="primary" @click="openCreate">
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="noRepo"
+          :title="noRepo ? '该项目暂无仓库，请先绑定仓库' : ''"
+          @click="openCreate"
+        >
           新建发版
         </el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="noRepo"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="该项目暂无关联仓库，无法创建发版。"
+      class="no-repo-alert"
+    >
+      <el-button size="small" type="primary" plain class="bind-repo-btn" @click="goBindRepo">
+        去绑定仓库
+      </el-button>
+    </el-alert>
 
     <!-- 桌面端：表格 + 行点击详情 -->
     <template v-if="!isMobile">
@@ -512,7 +568,11 @@ watch(() => props.projectId, () => {
           v-else-if="!createLoading && !repoForms.length"
           :image-size="80"
           description="该项目暂无仓库，无法创建发版"
-        />
+        >
+          <el-button type="primary" plain @click="goBindRepo">
+            去绑定仓库
+          </el-button>
+        </el-empty>
 
         <div v-else class="repo-form-list">
           <div v-for="item in repoForms" :key="item.repo.repo_id" class="repo-form-item">
@@ -572,6 +632,12 @@ watch(() => props.projectId, () => {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+.no-repo-alert {
+  align-items: center;
+}
+.bind-repo-btn {
+  margin-top: 8px;
 }
 
 .tab-header {
@@ -728,6 +794,10 @@ watch(() => props.projectId, () => {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
+  }
+  .bind-repo-btn {
+    width: 100%;
+    min-height: 44px;
   }
 
   .tab-actions .el-button {

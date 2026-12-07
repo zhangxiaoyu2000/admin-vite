@@ -5,7 +5,7 @@ import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
 import { barColor } from "@@/utils/format"
 import { checkPermission } from "@@/utils/permission"
-import { boxStateMap, formatGb, formatMb, hostStatusMap, percentOf } from "../utils"
+import { boxStateMap, formatCpu, formatGb, formatMb, hostStatusMap, percentOf } from "../utils"
 import BoxLogsDrawer from "./BoxLogsDrawer.vue"
 import BoxStatsDrawer from "./BoxStatsDrawer.vue"
 
@@ -20,8 +20,8 @@ import BoxStatsDrawer from "./BoxStatsDrawer.vue"
 const props = defineProps<{
   /** 抽屉显隐 */
   modelValue: boolean
-  /** 目标主机 ID */
-  hostId: string
+  /** 目标主机 ID（抽屉关闭时可为空） */
+  hostId?: string
 }>()
 
 const emit = defineEmits<{
@@ -42,6 +42,18 @@ const loading = ref(false)
 const failed = ref(false)
 
 const detail = ref<HostDetailItem | null>(null)
+
+/** 运行中盒子（后端 5.1.6 已过滤 destroyed；旧后端可能仍混在一起，这里兜底过滤） */
+const activeBoxes = computed(() => (detail.value?.boxes ?? []).filter(box => box.state !== "destroyed"))
+
+/** 历史盒子（优先取后端 history_boxes，旧后端从 boxes 中过滤 destroyed） */
+const historyBoxes = computed(() => detail.value?.history_boxes ?? (detail.value?.boxes ?? []).filter(box => box.state === "destroyed"))
+
+/** 运行中盒子数（优先使用后端 active_box_count） */
+const activeBoxCount = computed(() => detail.value?.active_box_count ?? activeBoxes.value.length)
+
+/** 历史盒子数 */
+const historyBoxCount = computed(() => detail.value?.history_box_count ?? historyBoxes.value.length)
 
 async function load() {
   if (!props.hostId) {
@@ -186,7 +198,7 @@ defineExpose({ reload: load })
                 :show-text="false"
                 :color="barColor(percentOf(detail.used_cpu_cores, detail.total_cpu_cores))"
               />
-              <span class="stat-value">{{ detail.used_cpu_cores }} / {{ detail.total_cpu_cores }} 核</span>
+              <span class="stat-value">{{ formatCpu(detail.used_cpu_cores) }} / {{ detail.total_cpu_cores }} 核</span>
             </div>
           </el-descriptions-item>
           <el-descriptions-item label="内存">
@@ -198,7 +210,7 @@ defineExpose({ reload: load })
                 :show-text="false"
                 :color="barColor(percentOf(detail.used_memory_mb, detail.total_memory_mb))"
               />
-              <span class="stat-value">{{ formatMb(detail.used_memory_mb) }} / {{ formatMb(detail.total_memory_mb) }}（可用 {{ formatMb(detail.available_memory_mb) }}）</span>
+              <span class="stat-value">{{ formatMb(detail.used_memory_mb) }} / {{ formatMb(detail.total_memory_mb) }}（可用 {{ formatMb(detail.available_memory_mb) }}，已扣除预留）</span>
             </div>
           </el-descriptions-item>
           <el-descriptions-item label="磁盘">
@@ -214,7 +226,7 @@ defineExpose({ reload: load })
             </div>
           </el-descriptions-item>
           <el-descriptions-item label="盒子数">
-            {{ detail.box_count }}
+            运行中 {{ activeBoxCount }} / 历史 {{ historyBoxCount }}
           </el-descriptions-item>
           <el-descriptions-item label="最后心跳">
             {{ formatDateTime(detail.last_heartbeat_at) }}
@@ -222,10 +234,10 @@ defineExpose({ reload: load })
         </el-descriptions>
 
         <h3 class="box-title">
-          本机盒子（{{ detail.boxes.length }}）
+          运行中盒子（{{ activeBoxCount }}）
         </h3>
 
-        <el-table v-if="!isMobile && detail.boxes.length" :data="detail.boxes" border size="small">
+        <el-table v-if="!isMobile && activeBoxes.length" :data="activeBoxes" border size="small">
           <el-table-column prop="box_id" label="盒子 ID" min-width="200" show-overflow-tooltip />
           <el-table-column prop="project_id" label="项目 ID" width="90" />
           <el-table-column label="状态" width="90">
@@ -268,8 +280,8 @@ defineExpose({ reload: load })
           </el-table-column>
         </el-table>
 
-        <div v-else-if="isMobile && detail.boxes.length" class="box-cards">
-          <div v-for="box in detail.boxes" :key="box.box_id" class="box-card">
+        <div v-else-if="isMobile && activeBoxes.length" class="box-cards">
+          <div v-for="box in activeBoxes" :key="box.box_id" class="box-card">
             <div class="box-card-head">
               <span class="box-card-id">{{ box.box_id }}</span>
               <el-tag size="small" :type="boxStateMap[box.state].type">
@@ -301,6 +313,69 @@ defineExpose({ reload: load })
         </div>
 
         <el-empty v-else :image-size="80" description="本机暂无盒子" />
+
+        <!-- 历史盒子（已销毁）折叠区：不与运行中盒子混在同一计数 -->
+        <el-collapse v-if="historyBoxCount" class="history-collapse">
+          <el-collapse-item :title="`历史盒子（${historyBoxCount}）`" name="history">
+            <el-table v-if="!isMobile" :data="historyBoxes" border size="small">
+              <el-table-column prop="box_id" label="盒子 ID" min-width="200" show-overflow-tooltip />
+              <el-table-column prop="project_id" label="项目 ID" width="90" />
+              <el-table-column label="状态" width="90">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="boxStateMap[(row as BoxBrief).state].type">
+                    {{ boxStateMap[(row as BoxBrief).state].text }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="generation" label="代次" width="70" />
+              <el-table-column label="内存" width="100">
+                <template #default="{ row }">
+                  {{ formatMb((row as BoxBrief).memory_mb) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="100" fixed="right">
+                <template #default="{ row }">
+                  <el-button
+                    v-if="canDeleteBox"
+                    size="small"
+                    link
+                    type="danger"
+                    :loading="deletingBoxId === (row as BoxBrief).box_id"
+                    @click="deleteBox(row as BoxBrief)"
+                  >
+                    删除
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <div v-else class="box-cards">
+              <div v-for="box in historyBoxes" :key="box.box_id" class="box-card">
+                <div class="box-card-head">
+                  <span class="box-card-id">{{ box.box_id }}</span>
+                  <el-tag size="small" :type="boxStateMap[box.state].type">
+                    {{ boxStateMap[box.state].text }}
+                  </el-tag>
+                </div>
+                <div class="box-card-meta">
+                  项目 {{ box.project_id }} · 代次 {{ box.generation }} · {{ formatMb(box.memory_mb) }}
+                </div>
+                <div class="box-card-actions">
+                  <el-button
+                    v-if="canDeleteBox"
+                    class="box-card-btn"
+                    type="danger"
+                    plain
+                    :loading="deletingBoxId === box.box_id"
+                    @click="deleteBox(box)"
+                  >
+                    删除
+                  </el-button>
+                </div>
+              </div>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
       </template>
     </div>
 
@@ -342,6 +417,9 @@ defineExpose({ reload: load })
   font-size: 14px;
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+.history-collapse {
+  margin-top: 14px;
 }
 .box-cards {
   display: flex;

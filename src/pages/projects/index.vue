@@ -44,6 +44,7 @@ async function load(silent = false) {
     tree.value = await getTreeApi()
     failed.value = false
     syncSelection()
+    openEditFromQuery()
   } catch {
     // 拦截器已自动弹错；非静默失败清空数据并进失败态，静默刷新保留旧数据
     if (!silent) {
@@ -221,6 +222,7 @@ const menuOptions = computed<MenuOption[]>(() => {
   if (menuTarget.value.kind === "folder") {
     return [
       { command: "rename-folder", label: "重命名" },
+      { command: "create-subfolder", label: "新建子文件夹" },
       { command: "delete-folder", label: "删除", danger: true },
       { command: "create-project-in-folder", label: "在此新建项目", divided: true }
     ]
@@ -398,6 +400,28 @@ function openEditProject(project: Cd.ProjectItem) {
   dialogVisible.value = true
 }
 
+/**
+ * 从其它页面跳转绑定仓库：/projects?editProject=<id> 自动打开该项目编辑弹窗
+ * 打开后清掉 query，避免刷新或返回时重复弹窗
+ */
+function openEditFromQuery() {
+  const currentRoute = router.currentRoute.value
+  const query = currentRoute.query ?? {}
+  const raw = query.editProject
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  if (!Number.isInteger(id) || id <= 0) {
+    return
+  }
+  const project = tree.value.projects.find(item => item.id === id)
+  if (!project) {
+    return
+  }
+  openEditProject(project)
+  const rest = { ...query }
+  delete rest.editProject
+  router.replace({ query: rest })
+}
+
 /** 弹窗提交成功：静默刷新目录树（失败保留旧数据） */
 function onDialogSuccess() {
   load(true)
@@ -407,9 +431,8 @@ function onDialogSuccess() {
 
 // #region 文件夹与项目的右键动作
 
-/** 新建文件夹到当前选中文件夹，未选中=根级；移动端改用全屏命名弹窗 */
-async function createFolder(name: string) {
-  const parentId = selectedFolderId.value
+/** 新建文件夹到指定父级；parentId 省略时取当前选中文件夹，null=根级 */
+async function createFolder(name: string, parentId: number | null = selectedFolderId.value) {
   try {
     await createFolderApi({ name, parent_id: parentId })
     if (parentId !== null) {
@@ -446,8 +469,23 @@ const folderDialogName = ref("")
 /** 重命名目标（新建时为 null） */
 const folderDialogTarget = ref<Cd.FolderNode | null>(null)
 
+/** 新建文件夹的父级（null=根级；右键「新建子文件夹」时为目标文件夹 ID） */
+const folderParentId = ref<number | null>(null)
+
 /** 新建文件夹：移动端打开全屏弹窗，桌面端沿用 prompt */
 function promptCreateFolder() {
+  folderParentId.value = selectedFolderId.value
+  openFolderCreateDialog()
+}
+
+/** 在指定文件夹下新建子文件夹：记住右键目标，创建后展开父级 */
+function promptCreateSubfolder(folder: Cd.FolderNode) {
+  folderParentId.value = folder.id
+  openFolderCreateDialog()
+}
+
+/** 打开文件夹命名弹窗（桌面 prompt / 移动端全屏），确认时按 folderParentId 创建 */
+function openFolderCreateDialog() {
   if (isMobile.value) {
     folderDialogMode.value = "create"
     folderDialogName.value = ""
@@ -465,7 +503,7 @@ function promptCreateFolder() {
     if (!name) {
       return
     }
-    createFolder(name)
+    createFolder(name, folderParentId.value)
   }).catch(() => {})
 }
 
@@ -495,7 +533,7 @@ function promptRenameFolder(folder: Cd.FolderNode) {
 /** 全屏命名弹窗确认：按模式分派到创建/重命名 */
 function onFolderDialogConfirm(name: string) {
   if (folderDialogMode.value === "create") {
-    createFolder(name)
+    createFolder(name, folderParentId.value)
     return
   }
   if (folderDialogTarget.value) {
@@ -562,6 +600,11 @@ function handleMenuSelect(command: string) {
     case "rename-folder":
       if (target.folder) {
         promptRenameFolder(target.folder)
+      }
+      break
+    case "create-subfolder":
+      if (target.folder) {
+        promptCreateSubfolder(target.folder)
       }
       break
     case "delete-folder":

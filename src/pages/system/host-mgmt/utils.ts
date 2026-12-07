@@ -57,3 +57,12 @@ export function formatBytes(value: number) {
   }
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`
 }
+
+/** CPU 使用核数展示：0<v<1 显示 <1，其余保留一位小数（P1-05） */
+export function formatCpu(value: number) {
+  const cores = Number(value) || 0
+  if (cores > 0 && cores < 1) {
+    return "<1"
+  }
+  return cores.toFixed(1)
+}

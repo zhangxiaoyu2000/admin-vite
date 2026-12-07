@@ -19,6 +19,14 @@ const { isMobile } = useDevice()
 /** 移动端缩小仪表盘画布，给单列卡片留出安全边距 */
 const gaugeSize = computed(() => (isMobile.value ? 104 : 132))
 
+/** 采集告警（P1-10：区分“无数据”与“采集能力缺失”） */
+const collectionWarnings = computed<string[]>(() => {
+  const list = props.status?.collection_warnings
+  return Array.isArray(list)
+    ? list.filter((item: unknown): item is string => typeof item === "string" && item.length > 0)
+    : []
+})
+
 /** Top CPU 进程列表（桌面端表格与移动端卡片行共用） */
 const topCpu = computed(() => props.status?.processes?.top_cpu || [])
 
@@ -78,6 +86,20 @@ const gauges = computed(() => {
       </div>
     </div>
 
+    <!-- 采集告警：采集脚本能力缺失时明确提示，不静默显示“无数据” -->
+    <el-alert
+      v-if="collectionWarnings.length"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="collect-warning"
+      title="采集告警"
+    >
+      <div v-for="(warning, index) in collectionWarnings" :key="index">
+        {{ warning }}
+      </div>
+    </el-alert>
+
     <!-- 圆弧仪表盘与网络趋势 -->
     <div class="metrics-row">
       <div class="gauges">
@@ -99,7 +121,7 @@ const gauges = computed(() => {
               <span>{{ d.usage_pct }}% · {{ d.used_mb }}/{{ d.total_mb }} MB</span>
             </div>
           </div>
-          <el-empty v-else :image-size="40" description="无数据" />
+          <el-empty v-else :image-size="40" description="未发现业务挂载（查看采集告警）" />
         </div>
         <div class="panel">
           <div class="panel-title">Top CPU 进程</div>
@@ -113,9 +135,9 @@ const gauges = computed(() => {
                 <span>MEM {{ p.mem_pct }}%</span>
               </div>
             </div>
-            <el-empty v-if="!topCpu.length" :image-size="40" description="无数据" />
+            <el-empty v-if="!topCpu.length" :image-size="40" description="采集脚本未返回进程数据（查看采集告警）" />
           </div>
-          <el-table v-else :data="topCpu" size="small" border>
+          <el-table v-else :data="topCpu" size="small" border empty-text="采集脚本未返回进程数据（查看采集告警）">
             <el-table-column prop="name" label="进程" />
             <el-table-column prop="pid" label="PID" width="80" />
             <el-table-column label="CPU" width="90">
@@ -136,7 +158,7 @@ const gauges = computed(() => {
               <el-tag size="small" :type="val === 'active' ? 'success' : val === 'inactive' ? 'danger' : 'info'">{{ val }}</el-tag>
             </div>
           </div>
-          <el-empty v-else :image-size="40" description="无数据" />
+          <el-empty v-else :image-size="40" description="未采集到服务状态（查看采集告警）" />
         </div>
         <div class="panel">
           <div class="panel-title">来源 IP TOP5</div>
@@ -146,7 +168,7 @@ const gauges = computed(() => {
               <span>{{ x.count }} 连接</span>
             </div>
           </div>
-          <el-empty v-else :image-size="40" description="无数据" />
+          <el-empty v-else :image-size="40" description="暂无外部连接（查看采集告警）" />
         </div>
       </div>
     </div>
@@ -156,6 +178,9 @@ const gauges = computed(() => {
 
 <style lang="scss" scoped>
 .status-overview {
+  .collect-warning {
+    margin-bottom: 14px;
+  }
   .host {
     display: flex;
     justify-content: space-between;

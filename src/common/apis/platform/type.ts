@@ -93,8 +93,14 @@ export interface BoxBrief {
 
 /** 主机详情（GET /v1/platform/hosts/{host_id}：单条主机 + 盒子里表） */
 export interface HostDetailItem extends HostItem {
-  /** 主机上的盒子列表 */
+  /** 主机上的盒子列表（仅非 destroyed，5.1.6） */
   boxes: BoxBrief[]
+  /** 运行中盒子数（5.1.6 增量） */
+  active_box_count?: number
+  /** 历史（已销毁）盒子数 */
+  history_box_count?: number
+  /** 历史盒子列表（state=destroyed） */
+  history_boxes?: BoxBrief[]
 }
 
 /** POST /v1/platform/hosts/register-token 入参 */
@@ -227,8 +233,12 @@ export interface BoxStatsItem {
   memory_used_mb: number
   /** 内存上限（MiB） */
   memory_limit_mb: number
-  /** 已用磁盘（GiB） */
+  /** 已用磁盘（GiB，兼容旧契约整数） */
   disk_used_gb: number
+  /** 已用磁盘（MiB，5.1.8 增量，避免 <1GiB 显示 0） */
+  disk_used_mb?: number
+  /** 磁盘用量是否已采集（false=未采集） */
+  disk_known?: boolean
   /** 磁盘上限（GiB） */
   disk_limit_gb: number
   /** 网络接收字节数 */
@@ -271,6 +281,20 @@ export interface ProjectMemberItem {
   role: MemberRole
   /** 加入时间（RFC3339 UTC） */
   joined_at: string
+}
+
+/** PATCH /v1/platform/projects/{project_id}/members/{user_id} 入参 */
+export interface UpdateProjectMemberRequestData {
+  /** 新角色（owner/admin/developer/reviewer/viewer） */
+  role: MemberRole
+}
+
+/** PATCH /v1/platform/projects/{project_id}/members/{user_id} 出参 */
+export interface UpdateProjectMemberResponseData {
+  /** 用户 ID */
+  user_id: number
+  /** 更新后的角色 */
+  role: MemberRole
 }
 
 /** POST /v1/platform/projects/{project_id}/applications 入参 */
@@ -322,6 +346,141 @@ export interface ProjectApplicationReviewResponseData {
   /** 处理后的申请状态 */
   status: ApplicationStatus
 }
+
+/** 统一分页查询参数（审计/事件列表共用 limit/offset） */
+export interface PlatformPageRequestData {
+  /** 单页条数（默认 50） */
+  limit?: number
+  /** 偏移量（默认 0） */
+  offset?: number
+}
+
+/** GET /v1/platform/audit-logs 查询参数 */
+export interface ListAuditLogsRequestData extends PlatformPageRequestData {
+  /** 操作者用户名 */
+  actor?: string
+  /** 动作标识（如 project.start） */
+  action?: string
+  /** 目标类型 */
+  target_type?: string
+  /** 结果 success|failed */
+  result?: string
+  /** 起始时间（RFC3339 / 日期） */
+  start?: string
+  /** 结束时间（RFC3339 / 日期） */
+  end?: string
+}
+
+/** 审计日志条目（detail 已脱敏） */
+export interface AuditLogItem {
+  /** 审计 ID */
+  id: number
+  /** 操作者 */
+  actor: string
+  /** 动作 */
+  action: string
+  /** 目标类型 */
+  target_type: string
+  /** 目标 ID */
+  target_id: string
+  /** 结果 success|failed */
+  result: string
+  /** 调用方 IP */
+  ip: string
+  /** 明细（已脱敏） */
+  detail: Record<string, unknown> | null
+  /** 创建时间 */
+  created_at: string
+}
+
+/** 审计日志分页出参 */
+export interface AuditLogListResponseData {
+  /** 总条数 */
+  total: number
+  /** 当前页 */
+  items: AuditLogItem[]
+}
+
+/** GET /v1/platform/events 查询参数 */
+export interface ListPlatformEventsRequestData extends PlatformPageRequestData {
+  /** 事件类型（如 github.pr.merged） */
+  type?: string
+  /** 投递状态（pending|claimed|acked|failed） */
+  status?: string
+  /** 项目 ID */
+  project_id?: number
+}
+
+/** 事件条目 */
+export interface PlatformEventItem {
+  /** 事件 ID（evt_<uuid>） */
+  event_id: string
+  /** 事件码（可选） */
+  event_code?: string
+  /** 命名空间 github|platform */
+  namespace: string
+  /** 事件类型 */
+  type: string
+  /** 项目 ID */
+  project_id: number | null
+  /** 仓库 ID */
+  repo_id: number | null
+  /** 仓库全名 */
+  repo_full_name: string | null
+  /** 资源类型 */
+  resource_kind?: string | null
+  /** 资源编号 */
+  resource_number?: number | null
+  /** 事件发生时间 */
+  occurred_at: string
+  /** 事件负载 */
+  payload?: Record<string, unknown> | null
+  /** 创建时间 */
+  created_at?: string
+  /** 订阅数（后端可能返回） */
+  subscription_count?: number
+  /** 投递数 */
+  delivery_count?: number
+  /** 已 ack 数 */
+  acked_count?: number
+  /** 失败数 */
+  failed_count?: number
+}
+
+/** 事件分页出参 */
+export interface PlatformEventListResponseData {
+  /** 总条数 */
+  total: number
+  /** 当前页 */
+  items: PlatformEventItem[]
+}
+
+/** 事件投递条目 */
+export interface EventDeliveryItem {
+  /** 投递 ID */
+  id: number
+  /** 事件 ID */
+  event_id?: string
+  /** 订阅 ID */
+  subscription_id: string
+  /** 盒子 ID */
+  box_id: string
+  /** 投递状态 pending|claimed|acked|failed */
+  status: string
+  /** 租约 token */
+  claim_token?: string | null
+  /** 租约到期时间 */
+  lease_until?: string | null
+  /** 创建时间 */
+  created_at: string
+  /** 领取时间 */
+  claimed_at?: string | null
+  /** ack 时间 */
+  acked_at?: string | null
+}
+
+/** 事件投递出参（后端可能直接返回数组或 {total,items}） */
+export type EventDeliveriesResponseData = EventDeliveryItem[] | { total: number, items: EventDeliveryItem[] }
 
 // #endregion
 

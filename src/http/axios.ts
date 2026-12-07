@@ -4,6 +4,13 @@ import axios from "axios"
 import { get, merge } from "lodash-es"
 import { useUserStore } from "@/pinia/stores/user"
 
+declare module "axios" {
+  interface AxiosRequestConfig {
+    /** 为 true 时拦截器不弹全局错误提示，由调用方自行处理 */
+    skipErrorMessage?: boolean
+  }
+}
+
 /** 创建请求实例 */
 function createInstance() {
   // 创建一个 axios 实例命名为 instance
@@ -25,12 +32,16 @@ function createInstance() {
       // status 是 HTTP 状态码
       const status = get(error, "response.status")
       const detail = get(error, "response.data.detail")
-      // FastAPI HTTPException 的错误信息在 detail 中（字符串或 pydantic 校验数组）
-      const message = typeof detail === "string"
+      // FastAPI HTTPException 的错误信息在 detail 中（字符串、对象 {message} 或 pydantic 校验数组）
+      const detailMessage = typeof detail === "string"
         ? detail
-        : Array.isArray(detail)
-          ? detail.map((it: any) => it?.msg || JSON.stringify(it)).join("; ")
+        : detail && typeof detail === "object" && typeof (detail as any).message === "string"
+          ? (detail as any).message
           : undefined
+      const message = detailMessage
+        ?? (Array.isArray(detail)
+          ? detail.map((it: any) => it?.msg || JSON.stringify(it)).join("; ")
+          : undefined)
       switch (status) {
         case 400:
           error.message = message || "请求错误"
@@ -48,6 +59,10 @@ function createInstance() {
           break
         case 408:
           error.message = "请求超时"
+          break
+        case 409:
+          // 数据冲突（重复会话、最后一个 owner、状态冲突等）：detail.message 为中文业务说明
+          error.message = message || "数据冲突，请刷新后重试"
           break
         case 429: {
           const retryAfter = get(error, "response.headers.retry-after")
@@ -69,7 +84,9 @@ function createInstance() {
         default:
           error.message = message || error.message || "网络错误"
       }
-      ElMessage.error(error.message)
+      if (!get(error, "config.skipErrorMessage")) {
+        ElMessage.error(error.message)
+      }
       return Promise.reject(error)
     }
   )

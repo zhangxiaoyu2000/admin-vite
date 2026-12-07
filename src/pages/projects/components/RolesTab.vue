@@ -11,6 +11,7 @@ import type {
   SkillItem,
   UpdateProjectRoleRequestData
 } from "@@/apis/platform/type"
+import type { FormInstance, FormRules } from "element-plus"
 import { createProjectRoleApi, listProjectReposApi, listProjectRolesApi, listRoleTemplatesApi, listSkillsApi, updateProjectRoleApi } from "@@/apis/platform"
 import { useDevice } from "@@/composables/useDevice"
 import { checkPermission } from "@@/utils/permission"
@@ -210,6 +211,30 @@ function blankForm(): RoleFormState {
 
 const form = ref<RoleFormState>(blankForm())
 
+/** 弹窗表单实例与校验规则（model_policy 创建时必填） */
+const formRef = ref<FormInstance>()
+
+const formRules: FormRules = {
+  model_policy: [{
+    validator: (_rule, value: string, callback: (error?: Error) => void) => {
+      if (dialogMode.value === "create" && !String(value ?? "").trim()) {
+        return callback(new Error("请填写 model_policy"))
+      }
+      callback()
+    },
+    trigger: "blur"
+  }],
+  skills: [{
+    validator: (_rule, value: RoleSkillRef[], callback: (error?: Error) => void) => {
+      if (dialogMode.value === "create" && (!Array.isArray(value) || !value.some(skill => skill.id))) {
+        return callback(new Error("请至少绑定一个技能"))
+      }
+      callback()
+    },
+    trigger: "change"
+  }]
+}
+
 /** 保存后 manifest 变化提示：技能 id + version 列表 */
 const manifestHint = computed(() => {
   const items = form.value.skills.filter(skill => skill.id)
@@ -305,7 +330,19 @@ function validSkills(): RoleSkillRef[] {
 
 /** 保存：新建走 POST，编辑走 PATCH（仅 enabled 与 skills） */
 async function save() {
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) {
+    return
+  }
   const skillsPayload = validSkills()
+  if (!skillsPayload.length) {
+    ElMessage.warning("请至少绑定一个技能")
+    return
+  }
+  if (!form.value.model_policy.trim()) {
+    ElMessage.warning("请填写 model_policy")
+    return
+  }
   const emptyVersion = skillsPayload.find(skill => !skill.version)
   if (emptyVersion) {
     ElMessage.warning(`请为技能「${emptyVersion.id}」选择版本`)
@@ -563,7 +600,7 @@ watch(() => props.projectId, () => load())
       destroy-on-close
       class="role-dialog"
     >
-      <el-form :label-position="isMobile ? 'top' : 'right'" label-width="110px">
+      <el-form ref="formRef" :model="form" :rules="formRules" :label-position="isMobile ? 'top' : 'right'" label-width="110px">
         <el-form-item v-if="dialogMode === 'create'" label="角色模板">
           <el-select v-model="form.templateId" placeholder="选择模板或空白角色" class="full-width" @change="applyTemplate">
             <el-option :value="0" label="空白角色（手动配置）" />
@@ -601,7 +638,7 @@ watch(() => props.projectId, () => load())
           <span>{{ sessionLabel(form.session) }}</span>
         </el-form-item>
 
-        <el-form-item label="技能与版本">
+        <el-form-item label="技能与版本" prop="skills" required>
           <div class="skill-editor">
             <div v-for="(skill, index) in form.skills" :key="index" class="skill-row">
               <el-select v-model="skill.id" placeholder="选择技能" class="skill-select" @change="onSkillChange(skill)">
@@ -629,7 +666,7 @@ watch(() => props.projectId, () => load())
               <el-option v-for="repo in repos" :key="repo.repo_id" :value="repo.full_name" :label="repo.full_name" />
             </el-select>
           </el-form-item>
-          <el-form-item label="模型策略">
+          <el-form-item label="模型策略" prop="model_policy" required>
             <el-input v-model="form.model_policy" placeholder="model_policy key，例如 default" />
           </el-form-item>
           <el-form-item label="资源配置">

@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import type { AiChatItem, AiChatMessageItem, AiChatMessageKind, AiChatMessageRole, AiChatStatus } from "@@/apis/ai/type"
+import type { PlatformProjectDetailItem } from "@@/apis/platform/type"
 import { closeAiChatApi, listAiChatMessagesApi } from "@@/apis/ai"
+import { getPlatformProjectApi } from "@@/apis/platform"
 import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
 import { getToken } from "@@/utils/local-storage"
@@ -79,6 +81,8 @@ const connection = ref<ConnectionState>("idle")
 const connectError = ref("")
 const peerOnline = ref(false)
 const waiting = ref(false)
+/** AI 未接入的具体原因（来自项目详情：盒子状态 / 角色启用情况，P0-02） */
+const aiReason = ref("")
 const typing = ref(false)
 const closing = ref(false)
 /** WS 4002（无权限）后进入只读态，禁止继续发送且不自动重连 */
@@ -119,6 +123,67 @@ function questionOptions(message: AiChatMessageItem) {
 const closed = computed(() => status.value === "closed")
 /** 只读态：父组件判定为成员只读，或 WS 返回 4002 无权限 */
 const readonlyMode = computed(() => props.readonly === true || noPermission.value)
+/** 「AI 未接入」的具体原因文案 */
+const aiReasonText = computed(() => aiReason.value || "AI 会话建立失败，正在重试")
+
+/** 项目状态 → 中文说明 */
+const PROJECT_STATUS_LABEL: Record<string, string> = {
+  provisioning: "AI Box 正在创建",
+  running: "AI Box 运行中",
+  paused: "AI Box 已暂停",
+  offline: "AI Box 未就绪（项目离线）",
+  destroying: "AI Box 正在销毁",
+  destroyed: "AI Box 已销毁",
+  failed: "AI Box 异常"
+}
+
+const BOX_STATUS_LABEL: Record<string, string> = {
+  creating: "AI Box 正在创建",
+  starting: "AI Box 正在启动",
+  stopped: "AI Box 已停止",
+  stopping: "AI Box 正在停止",
+  paused: "AI Box 已暂停",
+  migrating: "AI Box 正在迁移",
+  destroying: "AI Box 正在销毁",
+  destroyed: "AI Box 已销毁",
+  failed: "AI Box 异常",
+  offline: "AI Box 离线"
+}
+
+/**
+ * 拉取项目详情推导「AI 未接入」原因：
+ * 盒子不在线 → AI Box 未就绪；需求分析角色未启用 → 角色未启用；其余按 chat.open 失败重试。
+ * 失败时不弹全局错误（skipErrorMessage），退回通用提示，不影响聊天历史展示。
+ */
+async function loadAiReason(projectId: number) {
+  aiReason.value = ""
+  try {
+    const detail: PlatformProjectDetailItem = await getPlatformProjectApi(projectId, { skipErrorMessage: true })
+    if (activeChatId !== null && props.chat.project_id !== projectId) {
+      return
+    }
+    const role = detail.roles?.find(item => item.key === "requirement_analyst")
+    if (role && !role.enabled) {
+      aiReason.value = "需求分析角色未启用，请联系项目 owner 在「角色」页签启用"
+      return
+    }
+    const statusText = PROJECT_STATUS_LABEL[detail.status] ?? ""
+    if (detail.status && detail.status !== "running") {
+      aiReason.value = statusText || `项目状态异常（${detail.status}）`
+      return
+    }
+    const boxText = BOX_STATUS_LABEL[detail.box_status] ?? ""
+    const boxStatus = detail.box_status as string
+    if (boxStatus && boxStatus !== "running" && boxStatus !== "none") {
+      aiReason.value = boxText || `AI Box 状态异常（${boxStatus}）`
+      return
+    }
+    aiReason.value = "AI 会话建立失败，正在重试"
+  } catch {
+    // 无权限或接口异常时退回通用原因，不打断聊天
+    aiReason.value = ""
+  }
+}
 // #endregion
 
 // #region 滚动与输入
@@ -626,6 +691,7 @@ function resetForChat() {
   waiting.value = false
   connectError.value = ""
   noPermission.value = false
+  aiReason.value = ""
   terminalError = false
   reconnectAttempts = 0
 }
@@ -636,7 +702,10 @@ watch(() => props.chat.id, (chatId) => {
   status.value = props.chat.status
   waiting.value = props.chat.status === "open"
   loadMessages()
-  if (props.chat.status === "open") connectSocket()
+  if (props.chat.status === "open") {
+    loadAiReason(props.chat.project_id)
+    connectSocket()
+  }
 }, { immediate: true })
 
 // 父组件刷新列表时可能把会话更新为 closed（例如其他窗口已关闭）
@@ -700,7 +769,7 @@ onBeforeUnmount(() => {
           <el-tag v-if="readonlyMode && !closed" size="small" type="warning" effect="plain" title="非会话创建者仅可查看历史记录">
             只读
           </el-tag>
-          <el-tag v-if="!closed" size="small" :type="peerOnline ? 'success' : 'warning'" effect="plain">
+          <el-tag v-if="!closed" size="small" :type="peerOnline ? 'success' : 'warning'" effect="plain" :title="peerOnline ? 'AI 服务已接入' : aiReasonText">
             {{ peerOnline ? "AI 在线" : "AI 未接入" }}
           </el-tag>
         </div>
@@ -735,7 +804,7 @@ onBeforeUnmount(() => {
       </el-button>
     </div>
     <div v-if="!closed && !connectError && waiting" class="banner banner-info">
-      等待 AI 接入：消息已发出，AI 上线后会按队列处理。
+      <span>等待 AI 接入：{{ aiReasonText }}。消息已发出，AI 上线后会按队列处理。</span>
       <!-- 移动端面板空间紧张，明确给出「对方离线」文案，避免只看标题栏小标签 -->
       <span v-if="isMobile && !peerOnline" class="banner-sub">对方离线，重新上线后自动继续。</span>
     </div>
