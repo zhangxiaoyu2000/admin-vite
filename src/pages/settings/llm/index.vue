@@ -65,11 +65,11 @@ const llmEmpty = computed(() => !llmProviders.value.length && !llmModels.value.l
 /** 把读取结果写入编辑态：清空 api_key 输入框，保证密钥不回显 */
 function applyLlmSettings(data: LlmSettingsItem) {
   llmProviders.value = data.providers.map(item => ({
-    id: item.id,
+    id: item.id || item.name,
     name: item.name,
     base_url: item.base_url ?? "",
-    api_key: "",
-    enabled: item.enabled
+    api_key: item.api_key ?? "",
+    enabled: item.enabled ?? true
   }))
   llmModels.value = data.models.map(item => ({ ...item }))
   budgetRows.value = Object.entries(data.budgets).map(([key, value]) => ({ key, value: String(value) }))
@@ -304,10 +304,9 @@ onMounted(loadLlm)
                   <el-input
                     v-if="canWrite"
                     v-model="provider.api_key"
-                    type="password"
-                    show-password
-                    placeholder="留空表示不修改"
-                    autocomplete="new-password"
+                    type="text"
+                    placeholder="已配置密钥会显示首尾各 4 位，直接覆盖即可修改"
+                    autocomplete="off"
                   />
                   <span v-else class="field-text muted">已配置（不可回显）</span>
                 </div>
