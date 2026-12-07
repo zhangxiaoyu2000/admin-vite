@@ -395,8 +395,8 @@ onMounted(() => load())
       </div>
     </div>
 
-    <!-- 主机详情抽屉（含本机盒子与盒子日志/资源抽屉） -->
-    <HostDetailDrawer ref="detailRef" v-model="detailVisible" :host-id="detailHostId" />
+    <!-- 主机详情抽屉（含本机盒子与盒子日志/资源抽屉）；盒子删除成功后静默刷新列表（盒子数） -->
+    <HostDetailDrawer ref="detailRef" v-model="detailVisible" :host-id="detailHostId" @changed="load(true)" />
 
     <!-- 生成一次性注册令牌 -->
     <el-dialog

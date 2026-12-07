@@ -8,6 +8,7 @@ import { MoreFilled } from "@element-plus/icons-vue"
  * - 入口：目录页内容区，按视图模式传 layout="card" | "row"
  * - 展示：名称、类型徽标、技术栈（最多 3 个 + 省略数）、私有标记、钩子数、最近部署状态与时间
  * - 点击整条 emit("open")，由目录页跳转 /projects/:id；组件自身不取数据
+ * - 右键整条 emit("contextmenu", { project, x, y })，由目录页复用项目右键菜单（进入详情/编辑/删除）
  * - 移动端（showActions）：右上角「更多操作」下拉代替右键，emit("action", 命令) 由目录页分派
  */
 const props = defineProps<{
@@ -24,6 +25,8 @@ const emit = defineEmits<{
   open: []
   /** 更多操作选中的命令（与右键菜单命令一致：open-project / edit-project / delete-project） */
   action: [command: string]
+  /** 右键条目：上抛项目与视口坐标，由目录页打开项目右键菜单 */
+  contextmenu: [payload: { project: Cd.ProjectItem, x: number, y: number }]
 }>()
 
 /** 类型徽标文案：mono 单体 / distributed 分布式 */
@@ -73,10 +76,15 @@ const ACTION_OPTIONS = [
 function onAction(command: unknown) {
   emit("action", String(command))
 }
+
+/** 右键条目：阻止浏览器默认菜单并阻止冒泡到内容区空白菜单，把坐标交给目录页 */
+function onContextMenu(event: MouseEvent) {
+  emit("contextmenu", { project: props.project, x: event.clientX, y: event.clientY })
+}
 </script>
 
 <template>
-  <div v-if="props.layout === 'card'" class="project-card" @click="emit('open')">
+  <div v-if="props.layout === 'card'" class="project-card" @click="emit('open')" @contextmenu.prevent.stop="onContextMenu">
     <div class="card-head">
       <span class="project-name" :title="props.project.name">{{ props.project.name }}</span>
       <div class="card-head-right">
@@ -125,7 +133,7 @@ function onAction(command: unknown) {
     </div>
   </div>
 
-  <div v-else class="project-row" :class="{ 'with-actions': props.showActions }" @click="emit('open')">
+  <div v-else class="project-row" :class="{ 'with-actions': props.showActions }" @click="emit('open')" @contextmenu.prevent.stop="onContextMenu">
     <span class="project-name" :title="props.project.name">{{ props.project.name }}</span>
     <el-tag size="small" :type="typeTagType" effect="plain">
       {{ typeLabel }}
