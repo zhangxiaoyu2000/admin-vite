@@ -523,19 +523,27 @@ function confirmDeleteFolder(folder: Cd.FolderNode) {
   }).catch(() => {})
 }
 
-/** 删除项目：级联删除钩子与执行记录，确认后刷新 */
+/** 删除项目：输入项目名确认，与后端一致会先销毁盒子并全量清理关联数据，成功后刷新 */
 function confirmDeleteProject(project: Cd.ProjectItem) {
-  ElMessageBox.confirm(`确定删除项目「${project.name}」？其 CD 钩子与执行记录将一并删除。`, "删除项目", {
+  const expectName = project.name
+  ElMessageBox.prompt(`将销毁盒子并清理关联数据，不可恢复。请输入项目名「${expectName}」确认删除。`, "删除项目", {
     type: "warning",
     confirmButtonText: "删除",
-    cancelButtonText: "取消"
-  }).then(async () => {
+    cancelButtonText: "取消",
+    inputPlaceholder: expectName,
+    inputValidator: (value: string) => (value === expectName ? true : `项目名不一致，请输入「${expectName}」`)
+  }).then(async ({ value }) => {
+    // 兜底校验：输入与项目名不一致时不执行删除
+    if ((value ?? "") !== expectName) {
+      ElMessage.warning("项目名不一致，已取消删除")
+      return
+    }
     try {
       await deleteProjectApi(project.id)
       ElMessage.success("已删除项目")
       await load(true)
     } catch {
-      // 拦截器已弹错
+      // 拦截器已弹错（盒子销毁失败 / 404 / 403）
     }
   }).catch(() => {})
 }
@@ -677,6 +685,7 @@ function handleMenuSelect(command: string) {
                 :show-actions="isMobile"
                 @open="onOpenProject(project)"
                 @action="command => onProjectAction(project, command)"
+                @contextmenu="onProjectMenu"
               />
             </div>
             <div v-else class="project-list">
@@ -688,6 +697,7 @@ function handleMenuSelect(command: string) {
                 :show-actions="isMobile"
                 @open="onOpenProject(project)"
                 @action="command => onProjectAction(project, command)"
+                @contextmenu="onProjectMenu"
               />
             </div>
           </div>
