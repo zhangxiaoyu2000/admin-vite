@@ -860,6 +860,8 @@ export interface LlmProviderItem {
   base_url: string
   /** 是否启用 */
   enabled: boolean
+  /** 密钥回显掩码（首尾各 4 位，中间 ******；只读） */
+  api_key?: string
 }
 
 /** LLM 模型配置（05 §3.5 model_policy 的 provider/model 语义） */
