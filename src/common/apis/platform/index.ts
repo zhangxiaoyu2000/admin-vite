@@ -315,6 +315,22 @@ export function listProjectReposApi(projectId: number) {
   })
 }
 
+/** 从项目仓库配置与 GitHub App 授权仓库重新同步（P0-03） */
+export function syncProjectReposApi(projectId: number) {
+  return request<{ synced?: number }>({
+    url: `/v1/platform/projects/${projectId}/repos/sync`,
+    method: "post"
+  })
+}
+
+/** 拉取指定仓库的 issues/pulls 快照（P0-03，需要 GitHub App 凭证） */
+export function syncRepoSnapshotsApi(projectId: number, repoId: number) {
+  return request<{ repo_id: number, full_name: string, issues: number, pulls: number }>({
+    url: `/v1/platform/projects/${projectId}/repos/${repoId}/sync`,
+    method: "post"
+  })
+}
+
 /** 仓库 Issue 列表（state/limit/offset 分页） */
 export function listRepoIssuesApi(projectId: number, repoId: number, params?: Platform.ListRepoIssuesRequestData) {
   return request<Platform.ListRepoIssuesResponseData>({

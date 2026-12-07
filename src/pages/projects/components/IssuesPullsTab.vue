@@ -9,7 +9,7 @@
  */
 import type { ProjectRepoItem, RepoIssueDetailItem, RepoIssueItem, RepoIssueState, RepoPullCheckItem, RepoPullDetailItem, RepoPullItem } from "@@/apis/platform/type"
 import type { MobileCardAction, MobileCardField, MobileCardItem, MobileCardStatusMap } from "@@/components/MobileCardList/type"
-import { getRepoIssueApi, getRepoPullApi, listProjectReposApi, listRepoIssuesApi, listRepoPullsApi } from "@@/apis/platform"
+import { getRepoIssueApi, getRepoPullApi, listProjectReposApi, listRepoIssuesApi, listRepoPullsApi, syncProjectReposApi, syncRepoSnapshotsApi } from "@@/apis/platform"
 import MobileCardList from "@@/components/MobileCardList/index.vue"
 import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
@@ -216,6 +216,40 @@ function onRepoChange() {
   page.value = 1
   loadList()
 }
+/** 同步仓库列表（从项目仓库配置与 GitHub App 重新同步，P0-03） */
+const repoSyncing = ref(false)
+
+async function syncRepos() {
+  if (repoSyncing.value) return
+  repoSyncing.value = true
+  try {
+    await syncProjectReposApi(props.projectId)
+    ElMessage.success("仓库已同步")
+    await loadRepos()
+  } catch {
+    // 拦截器已统一提示（如未登记 GitHub App installation）
+  } finally {
+    repoSyncing.value = false
+  }
+}
+
+/** 拉取当前仓库的 Issue/PR 快照（P0-03，需要 GitHub App 凭证） */
+const snapshotSyncing = ref(false)
+
+async function syncSnapshots() {
+  if (repoId.value === null || snapshotSyncing.value) return
+  snapshotSyncing.value = true
+  try {
+    const result = await syncRepoSnapshotsApi(props.projectId, repoId.value)
+    ElMessage.success(`已同步 ${result.issues} 个 Issue、${result.pulls} 个 PR`)
+    page.value = 1
+    await loadList()
+  } catch {
+    // 拦截器已统一提示
+  } finally {
+    snapshotSyncing.value = false
+  }
+}
 
 /** 切换 Issue / Pulls 子视图：回到第 1 页并重拉列表 */
 function onViewChange() {
@@ -416,6 +450,12 @@ onMounted(() => loadRepos())
         </el-radio-button>
       </el-radio-group>
 
+      <el-button class="refresh-btn" :loading="repoSyncing" @click="syncRepos">
+        同步仓库
+      </el-button>
+      <el-button v-if="currentRepo" class="refresh-btn" :loading="snapshotSyncing" @click="syncSnapshots">
+        同步数据
+      </el-button>
       <el-button class="refresh-btn" :loading="listLoading" @click="refreshList">
         刷新
       </el-button>
