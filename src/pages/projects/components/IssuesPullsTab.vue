@@ -24,6 +24,13 @@ interface Props {
 
 const props = defineProps<Props>()
 
+/** 跳转项目目录页编辑项目以绑定仓库（复用 ProjectDialog） */
+const router = useRouter()
+
+function goBindRepo() {
+  router.push({ path: "/projects", query: { editProject: String(props.projectId) } })
+}
+
 /** 设备判定：移动端走卡片列表 + 全屏抽屉 */
 const { isMobile } = useDevice()
 
@@ -39,16 +46,16 @@ type RowLike = Record<string, any>
 /** 单页条数（契约 limit/offset，默认 20） */
 const PAGE_SIZE = 20
 
-/** 状态筛选选项（契约 state=open|closed） */
+/** 状态筛选选项（契约 state=open|closed，文案统一中文） */
 const STATE_OPTIONS: Array<{ label: string, value: RepoIssueState }> = [
-  { label: "Open", value: "open" },
-  { label: "Closed", value: "closed" }
+  { label: "打开", value: "open" },
+  { label: "已关闭", value: "closed" }
 ]
 
 /** 状态展示映射（Issue/PR 的 state 字段） */
 const STATE_META: Record<RepoIssueState, { label: string, type: "success" | "info" }> = {
-  open: { label: "Open", type: "success" },
-  closed: { label: "Closed", type: "info" }
+  open: { label: "打开", type: "success" },
+  closed: { label: "已关闭", type: "info" }
 }
 
 /** 移动端状态徽标映射（与桌面端 STATE_META 同口径） */
@@ -95,6 +102,9 @@ const repoFailed = ref(false)
 
 /** 当前选中的仓库 ID（默认第一个仓库） */
 const repoId = ref<number | null>(null)
+
+/** 当前选中仓库（用于顶部仓库小面板） */
+const currentRepo = computed(() => repos.value.find(repo => repo.repo_id === repoId.value) ?? null)
 
 /** 当前子视图 */
 const view = ref<RepoTabView>("issues")
@@ -256,7 +266,7 @@ const isPullDetail = computed(() => detailView.value === "pulls")
 
 /** 抽屉标题 */
 const detailTitle = computed(() => {
-  const kind = isPullDetail.value ? "Pull Request" : "Issue"
+  const kind = isPullDetail.value ? "PR" : "Issue"
   return activeNumber.value === null ? `详情 - ${kind}` : `#${activeNumber.value} - ${kind}`
 })
 
@@ -393,10 +403,10 @@ onMounted(() => loadRepos())
 
       <el-radio-group v-model="view" class="view-switch" @change="onViewChange">
         <el-radio-button value="issues">
-          Issues
+          Issue
         </el-radio-button>
         <el-radio-button value="pulls">
-          Pulls
+          PR
         </el-radio-button>
       </el-radio-group>
 
@@ -409,6 +419,15 @@ onMounted(() => loadRepos())
       <el-button class="refresh-btn" :loading="listLoading" @click="refreshList">
         刷新
       </el-button>
+    </div>
+
+    <!-- 仓库小面板：展示当前仓库全名、默认分支与私有标识 -->
+    <div v-if="currentRepo" class="repo-meta">
+      <span class="repo-name">{{ currentRepo.full_name }}</span>
+      <span class="repo-meta-item">默认分支 {{ currentRepo.default_branch }}</span>
+      <el-tag size="small" :type="currentRepo.private ? 'warning' : 'success'" effect="plain">
+        {{ currentRepo.private ? "私有仓库" : "公开仓库" }}
+      </el-tag>
     </div>
 
     <!-- 仓库列表加载失败 -->
@@ -425,7 +444,11 @@ onMounted(() => loadRepos())
     </div>
 
     <!-- 项目暂无仓库 -->
-    <el-empty v-else-if="!repoLoading && !repos.length" description="项目暂无关联仓库" />
+    <el-empty v-else-if="!repoLoading && !repos.length" description="项目暂无关联仓库">
+      <el-button type="primary" @click="goBindRepo">
+        去绑定仓库
+      </el-button>
+    </el-empty>
 
     <!-- 列表加载失败 -->
     <div v-else-if="listFailed" class="state-block">
@@ -654,6 +677,25 @@ onMounted(() => loadRepos())
 .repo-select {
   width: 280px;
   max-width: 100%;
+}
+.repo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+  border-radius: 6px;
+}
+.repo-name {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
+}
+.repo-meta-item {
+  font-size: 12px;
 }
 .refresh-btn {
   margin-left: auto;

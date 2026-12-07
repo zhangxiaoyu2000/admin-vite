@@ -41,11 +41,12 @@ export function listAiChatsApi() {
 }
 
 /** 新建会话（title 不传时由后端按首条消息摘要生成） */
-export function createAiChatApi(data: Ai.CreateAiChatRequestData) {
+export function createAiChatApi(data: Ai.CreateAiChatRequestData, config?: { skipErrorMessage?: boolean }) {
   return request<Ai.CreateAiChatResponseData>({
     url: "/v1/ai-chats",
     method: "post",
-    data
+    data,
+    ...config
   })
 }
 

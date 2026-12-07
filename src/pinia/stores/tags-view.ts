@@ -12,6 +12,9 @@ export const useTagsViewStore = defineStore("tags-view", () => {
 
   const cachedViews = ref<string[]>(cacheTagsView ? getCachedViews() : [])
 
+  /** 非固定页签上限（固定页与当前页始终保留） */
+  const MAX_VISITED = 12
+
   // 缓存标签栏数据
   watchEffect(() => {
     setVisitedViews(visitedViews.value)
@@ -28,6 +31,14 @@ export const useTagsViewStore = defineStore("tags-view", () => {
     } else {
       // 添加新的 visitedView
       visitedViews.value.push({ ...view })
+    }
+    // 非固定页签超过上限时，移除最旧的非 affix、非当前页标签
+    let nonAffixCount = visitedViews.value.filter(v => !v.meta?.affix).length
+    while (nonAffixCount > MAX_VISITED) {
+      const oldestIndex = visitedViews.value.findIndex(v => !v.meta?.affix && v.path !== view.path)
+      if (oldestIndex === -1) break
+      visitedViews.value.splice(oldestIndex, 1)
+      nonAffixCount -= 1
     }
   }
 

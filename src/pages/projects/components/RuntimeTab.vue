@@ -265,8 +265,16 @@ const myRole = computed(() => members.value.find(item => item.username === userS
 /** 全局项目管理权限 */
 const hasGlobalPermission = computed(() => checkPermission(["admin", "cd:manage"]))
 
-/** 是否可执行生命周期与迁移：需全局权限 + 已确认是项目成员；无法判断时只读 */
-const canOperate = computed(() => hasGlobalPermission.value && !membersLoading.value && !membersFailed.value && myRole.value !== null)
+/** 平台管理员：即使历史项目没有成员记录，也放行生命周期操作 */
+const isPlatformAdmin = computed(() => userStore.roles.includes("admin"))
+
+/** 是否可执行生命周期与迁移：需全局权限 +（平台管理员或已确认是项目成员）；无法判断时只读 */
+const canOperate = computed(() =>
+  hasGlobalPermission.value
+  && !membersLoading.value
+  && !membersFailed.value
+  && (isPlatformAdmin.value || myRole.value !== null)
+)
 
 /** 拉取成员列表（仅用于判断权限，失败按只读处理，不阻断状态展示） */
 async function loadMembers() {
@@ -342,7 +350,8 @@ async function runLifecycle(action: LifecycleAction) {
     ElMessage.success(meta.success)
     await load(true)
   } catch {
-    // 拦截器已自动弹错（如 409 状态冲突）；保留旧状态，用户可重试
+    // 拦截器已自动弹错（如 409 状态冲突）；失败后仍要刷新，避免代次/状态残留
+    await load(true)
   } finally {
     acting.value = null
   }

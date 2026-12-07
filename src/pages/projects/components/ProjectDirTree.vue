@@ -159,6 +159,7 @@ function rowActions(row: TreeRow): RowActionOption[] {
   if (row.kind === "folder") {
     return [
       { command: "rename-folder", label: "重命名" },
+      { command: "create-subfolder", label: "新建子文件夹" },
       { command: "create-project-in-folder", label: "在此新建项目" },
       { command: "delete-folder", label: "删除", danger: true }
     ]

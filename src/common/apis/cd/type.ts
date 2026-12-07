@@ -3,6 +3,22 @@
 /** 部署执行状态（last_deploy_status 可为 null=从未部署） */
 export type DeployStatus = "queued" | "running" | "success" | "failed"
 
+/** 项目有效状态（由后端按盒子状态派生，见三套分工 5.1.1） */
+export type ProjectStatus = "provisioning" | "running" | "paused" | "offline" | "destroying" | "destroyed" | "failed"
+
+/** 项目可见性（5.1.2 新增，区别于 is_private 仓库私有） */
+export type ProjectVisibility = "private" | "team" | "public"
+
+/** AI Box 资源规格（5.1.2，单位：MiB / 核 / GiB） */
+export interface ProjectResourceSpec {
+  /** 内存（MiB） */
+  memory_mb?: number
+  /** CPU 核数 */
+  cpu_cores?: number
+  /** 磁盘（GiB） */
+  disk_gb?: number
+}
+
 /** 执行触发来源 */
 export type ExecutionTrigger = "webhook" | "manual" | "docker-install"
 
@@ -59,6 +75,16 @@ export interface ProjectItem {
   is_private: boolean
   /** 部署概要（钩子数与最近部署状态） */
   summary: ProjectSummary
+  /** 派生后的项目有效状态（旧后端不返回时前端按未知处理） */
+  status?: ProjectStatus
+  /** AI Box 状态（旧后端不返回） */
+  box_status?: string
+  /** 承载主机 ID（自动调度结果） */
+  host_id?: string
+  /** 承载主机名（仅展示） */
+  host_name?: string
+  /** 项目可见性 */
+  visibility?: ProjectVisibility
 }
 
 /** GET /v1/cd/tree 出参（根树：文件夹树形嵌套 + 各文件夹下项目） */
@@ -133,8 +159,14 @@ export interface CreateProjectRequestData {
   is_private: boolean
   /** 私有仓库密钥（is_private=true 时必填，平台加密存储，永不回显） */
   repo_secret?: string
-  /** 目标服务器连接信息 */
-  server: ProjectServerInput
+  /** 目标服务器连接信息（可选：不填则由平台自动调度 AI Box，5.1.2） */
+  server?: ProjectServerInput | null
+  /** 项目可见性（私有/团队/公开） */
+  visibility?: ProjectVisibility
+  /** 指定调度主机 ID（null=自动调度） */
+  host_id?: string | null
+  /** AI Box 资源规格（省略使用默认 4096 MiB / 2 核 / 10 GiB） */
+  resource?: ProjectResourceSpec
 }
 
 /** PUT /v1/cd/projects/{project_id} 入参（全部可选；敏感字段空值/缺失=不修改） */
@@ -155,6 +187,12 @@ export interface UpdateProjectRequestData {
   repo_secret?: string
   /** 目标服务器连接信息（password/sudo_password 空值=不修改） */
   server?: ProjectServerInput
+  /** 项目可见性 */
+  visibility?: ProjectVisibility
+  /** 调度主机 ID（null=自动调度） */
+  host_id?: string | null
+  /** AI Box 资源规格 */
+  resource?: ProjectResourceSpec
 }
 
 /** 项目创建/编辑出参（与树中条目相比多 server 明细，敏感字段脱敏） */
@@ -173,8 +211,18 @@ export interface ProjectDetailData {
   repo: Record<string, string>
   /** 是否私有仓库 */
   is_private: boolean
-  /** 目标服务器（脱敏后） */
-  server: ProjectServerItem
+  /** 项目可见性 */
+  visibility?: ProjectVisibility
+  /** 承载主机 ID（自动调度结果） */
+  host_id?: string
+  /** AI Box ID */
+  box_id?: string
+  /** AI Box 状态 */
+  box_status?: string
+  /** 派生后的项目有效状态 */
+  status?: ProjectStatus
+  /** 目标服务器（脱敏后；未配置 CD 部署时为 null） */
+  server?: ProjectServerItem | null
 }
 
 /** POST /v1/cd/server/test 入参 */

@@ -122,7 +122,7 @@ export const dynamicRoutes: RouteRecordRaw[] = [
       title: "监控中心",
       elIcon: "Odometer",
       alwaysShow: true,
-      permissions: ["status"]
+      permissions: ["status", "events:view"]
     },
     children: [
       {
@@ -133,6 +133,16 @@ export const dynamicRoutes: RouteRecordRaw[] = [
           title: "实时状态",
           permissions: ["status"],
           keepAlive: true
+        }
+      },
+      {
+        path: "event-center",
+        component: () => import("@/pages/monitor/event-center/index.vue"),
+        name: "EventCenter",
+        meta: {
+          title: "事件中心",
+          permissions: ["events:view"],
+          roles: ["admin"]
         }
       }
     ]
@@ -190,7 +200,7 @@ export const dynamicRoutes: RouteRecordRaw[] = [
       title: "系统管理",
       elIcon: "Setting",
       alwaysShow: true,
-      permissions: ["config", "hosts"]
+      permissions: ["config", "hosts", "audit:view"]
     },
     children: [
       {
@@ -228,13 +238,23 @@ export const dynamicRoutes: RouteRecordRaw[] = [
           title: "主机管理",
           permissions: ["hosts"]
         }
+      },
+      {
+        path: "audit-logs",
+        component: () => import("@/pages/system/audit-logs/index.vue"),
+        name: "SystemAuditLogs",
+        meta: {
+          title: "审计日志",
+          permissions: ["audit:view"],
+          roles: ["admin"]
+        }
       }
     ]
   },
   {
     path: "/settings",
     component: Layouts,
-    redirect: "/settings/basic",
+    redirect: "/settings/ai-account",
     name: "Settings",
     meta: {
       title: "系统设置",
@@ -243,15 +263,6 @@ export const dynamicRoutes: RouteRecordRaw[] = [
       permissions: ["settings"]
     },
     children: [
-      {
-        path: "basic",
-        component: () => import("@/pages/settings/basic/index.vue"),
-        name: "SettingsBasic",
-        meta: {
-          title: "基础设置",
-          permissions: ["settings"]
-        }
-      },
       {
         path: "ai-account",
         component: () => import("@/pages/settings/ai-account/index.vue"),
