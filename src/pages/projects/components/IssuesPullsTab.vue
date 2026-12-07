@@ -4,15 +4,18 @@
  * - 入口：项目详情页签（#105 挂载）；props 仅 projectId，内部自取数据并维护 loading / 空态 / 失败重试
  * - 数据：全部走 platform API 封装（repos / issues / pulls 列表与详情），不直连 GitHub
  * - 交互：仓库下拉（默认第一个）+ Issues / Pulls 子视图 + 状态筛选（open/closed）+ limit/offset 分页（默认 20）
+ * - GitHub：无仓库时提供「连接 GitHub / 授权仓库」入口；选中仓库后可「同步数据」并提示 issues/pulls 数量，
+ *   同步失败展示后端 detail；空态区分「尚未同步」与「仓库暂无 Issue/PR」
  * - 详情：抽屉展示正文（markdown 渲染）、标签 / 指派人 / 状态、PR checks、关联 Agent 状态（role/state）
  * - 移动端：列表切换为单列卡片（MobileCardList），详情抽屉全屏
  */
 import type { ProjectRepoItem, RepoIssueDetailItem, RepoIssueItem, RepoIssueState, RepoPullCheckItem, RepoPullDetailItem, RepoPullItem } from "@@/apis/platform/type"
 import type { MobileCardAction, MobileCardField, MobileCardItem, MobileCardStatusMap } from "@@/components/MobileCardList/type"
-import { getRepoIssueApi, getRepoPullApi, listProjectReposApi, listRepoIssuesApi, listRepoPullsApi, syncProjectReposApi, syncRepoSnapshotsApi } from "@@/apis/platform"
+import { getGithubInstallUrlApi, getRepoIssueApi, getRepoPullApi, listProjectReposApi, listRepoIssuesApi, listRepoPullsApi, syncProjectRepoApi, syncProjectReposApi } from "@@/apis/platform"
 import MobileCardList from "@@/components/MobileCardList/index.vue"
 import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
+import { checkPermission } from "@@/utils/permission"
 import { WarningFilled } from "@element-plus/icons-vue"
 import MarkdownIt from "markdown-it"
 
@@ -29,6 +32,32 @@ const router = useRouter()
 
 function goBindRepo() {
   router.push({ path: "/projects", query: { editProject: String(props.projectId) } })
+}
+
+/** 是否有权管理仓库绑定与同步（无权限仅只读浏览） */
+const canOperate = computed(() => checkPermission(["admin", "cd:manage"]))
+
+/** 连接 GitHub 跳转 loading */
+const connecting = ref(false)
+
+/** 调 install-url 后在当前窗口跳转 GitHub App 安装页（空态与授权失效时使用） */
+async function connectGithub() {
+  if (connecting.value) {
+    return
+  }
+  connecting.value = true
+  try {
+    const result = await getGithubInstallUrlApi(props.projectId)
+    if (!result.url) {
+      ElMessage.warning("未获取到 GitHub 授权地址，请稍后重试")
+      return
+    }
+    window.location.href = result.url
+  } catch {
+    // 拦截器已提示（如 App 未配置 400、无权限 403），停留当前页供用户重试
+  } finally {
+    connecting.value = false
+  }
 }
 
 /** 设备判定：移动端走卡片列表 + 全屏抽屉 */
@@ -106,6 +135,21 @@ const repoId = ref<number | null>(null)
 /** 当前选中仓库（用于顶部仓库小面板） */
 const currentRepo = computed(() => repos.value.find(repo => repo.repo_id === repoId.value) ?? null)
 
+/** 本次会话内已确认存在快照的仓库 ID（用于区分「尚未同步」与「仓库暂无 Issue/PR」；契约未返回 last_sync_at） */
+const syncedRepoIds = ref<number[]>([])
+
+/** 标记仓库已同步（列表返回数据或同步成功时） */
+function markRepoSynced(repoId: number) {
+  if (!syncedRepoIds.value.includes(repoId)) {
+    syncedRepoIds.value = [...syncedRepoIds.value, repoId]
+  }
+}
+
+/** 当前仓库是否已有同步结果 */
+function isRepoCurrentSynced(repoId: number | null) {
+  return repoId !== null && syncedRepoIds.value.includes(repoId)
+}
+
 /** 当前子视图 */
 const view = ref<RepoTabView>("issues")
 
@@ -157,6 +201,7 @@ async function loadList() {
     total.value = 0
     return
   }
+  const currentRepoId = repoId.value
   listLoading.value = true
   try {
     const params = {
@@ -165,13 +210,16 @@ async function loadList() {
       offset: (page.value - 1) * PAGE_SIZE
     }
     if (view.value === "issues") {
-      const res = await listRepoIssuesApi(props.projectId, repoId.value, params)
+      const res = await listRepoIssuesApi(props.projectId, currentRepoId, params)
       items.value = res.items
       total.value = res.total
     } else {
-      const res = await listRepoPullsApi(props.projectId, repoId.value, params)
+      const res = await listRepoPullsApi(props.projectId, currentRepoId, params)
       items.value = res.items
       total.value = res.total
+    }
+    if (total.value > 0) {
+      markRepoSynced(currentRepoId)
     }
     listFailed.value = false
   } catch {
@@ -183,6 +231,14 @@ async function loadList() {
     listLoading.value = false
   }
 }
+
+/** 空态文案：区分尚未同步与仓库暂无数据 */
+const listEmptyText = computed(() => {
+  if (repoId.value !== null && !isRepoCurrentSynced(repoId.value)) {
+    return "尚未同步，请点击「同步数据」拉取数据"
+  }
+  return view.value === "issues" ? "仓库暂无 Issue" : "仓库暂无 PR"
+})
 
 /** 拉取仓库列表；成功后默认选中第一个仓库（尽量保留当前选择）并拉取列表 */
 async function loadRepos() {
@@ -213,9 +269,11 @@ async function loadRepos() {
 
 /** 切换仓库：回到第 1 页并重拉列表 */
 function onRepoChange() {
+  syncError.value = ""
   page.value = 1
   loadList()
 }
+
 /** 同步仓库列表（从项目仓库配置与 GitHub App 重新同步，P0-03） */
 const repoSyncing = ref(false)
 
@@ -233,32 +291,53 @@ async function syncRepos() {
   }
 }
 
-/** 拉取当前仓库的 Issue/PR 快照（P0-03，需要 GitHub App 凭证） */
+/** 同步数据失败原因（后端 detail，避免只显示裸 502） */
+const syncError = ref("")
+
+/** 拉取当前仓库的 Issue/PR 快照（需要 GitHub App 凭证） */
 const snapshotSyncing = ref(false)
 
 async function syncSnapshots() {
   if (repoId.value === null || snapshotSyncing.value) return
+  const currentRepoId = repoId.value
   snapshotSyncing.value = true
+  syncError.value = ""
   try {
-    const result = await syncRepoSnapshotsApi(props.projectId, repoId.value)
+    const result = await syncProjectRepoApi(props.projectId, currentRepoId)
     ElMessage.success(`已同步 ${result.issues} 个 Issue、${result.pulls} 个 PR`)
+    markRepoSynced(currentRepoId)
     page.value = 1
     await loadList()
-  } catch {
-    // 拦截器已统一提示
+  } catch (error) {
+    // 拦截器已弹错；502 会把后端 detail 覆盖成「网关错误」，这里补充展示原始 detail（如授权失效）
+    syncError.value = errorDetail(error) || "同步失败，请稍后重试"
   } finally {
     snapshotSyncing.value = false
   }
 }
 
+/** 提取后端错误 detail（FastAPI { detail }，兼容字符串与 { message }） */
+function errorDetail(error: unknown) {
+  const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  if (typeof detail === "string") {
+    return detail
+  }
+  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+    return (detail as { message: string }).message
+  }
+  return ""
+}
+
 /** 切换 Issue / Pulls 子视图：回到第 1 页并重拉列表 */
 function onViewChange() {
+  syncError.value = ""
   page.value = 1
   loadList()
 }
 
 /** 切换状态筛选：回到第 1 页并重拉列表 */
 function onStateChange() {
+  syncError.value = ""
   page.value = 1
   loadList()
 }
@@ -271,6 +350,7 @@ function onPageChange(next: number) {
 
 /** 手动刷新列表 */
 function refreshList() {
+  syncError.value = ""
   loadList()
 }
 
@@ -407,6 +487,8 @@ watch(() => props.projectId, () => {
   view.value = "issues"
   stateFilter.value = "open"
   page.value = 1
+  syncedRepoIds.value = []
+  syncError.value = ""
   detailVisible.value = false
   detail.value = null
   loadRepos()
@@ -450,10 +532,10 @@ onMounted(() => loadRepos())
         </el-radio-button>
       </el-radio-group>
 
-      <el-button class="refresh-btn" :loading="repoSyncing" @click="syncRepos">
+      <el-button v-if="canOperate" class="refresh-btn" :loading="repoSyncing" @click="syncRepos">
         同步仓库
       </el-button>
-      <el-button v-if="currentRepo" class="refresh-btn" :loading="snapshotSyncing" @click="syncSnapshots">
+      <el-button v-if="canOperate && currentRepo" class="refresh-btn" :loading="snapshotSyncing" @click="syncSnapshots">
         同步数据
       </el-button>
       <el-button class="refresh-btn" :loading="listLoading" @click="refreshList">
@@ -461,12 +543,26 @@ onMounted(() => loadRepos())
       </el-button>
     </div>
 
+    <!-- 同步失败：展示后端 detail（如 GitHub 授权已失效） -->
+    <el-alert
+      v-if="syncError"
+      class="sync-error"
+      type="error"
+      show-icon
+      title="同步失败"
+      :description="syncError"
+      @close="syncError = ''"
+    />
+
     <!-- 仓库小面板：展示当前仓库全名、默认分支与私有标识 -->
     <div v-if="currentRepo" class="repo-meta">
       <span class="repo-name">{{ currentRepo.full_name }}</span>
       <span class="repo-meta-item">默认分支 {{ currentRepo.default_branch }}</span>
       <el-tag size="small" :type="currentRepo.private ? 'warning' : 'success'" effect="plain">
         {{ currentRepo.private ? "私有仓库" : "公开仓库" }}
+      </el-tag>
+      <el-tag v-if="canOperate && !isRepoCurrentSynced(currentRepo.repo_id)" size="small" type="info" effect="plain">
+        尚未同步
       </el-tag>
     </div>
 
@@ -483,10 +579,19 @@ onMounted(() => loadRepos())
       </el-button>
     </div>
 
-    <!-- 项目暂无仓库 -->
-    <el-empty v-else-if="!repoLoading && !repos.length" description="项目暂无关联仓库">
-      <el-button type="primary" @click="goBindRepo">
+    <!-- 项目暂无仓库：提供 GitHub 授权入口 -->
+    <el-empty
+      v-else-if="!repoLoading && !repos.length"
+      :description="canOperate ? '项目暂无关联仓库，连接 GitHub 授权后即可绑定' : '项目暂无关联仓库，请联系项目管理员授权'"
+    >
+      <el-button v-if="canOperate" type="primary" :loading="connecting" @click="connectGithub">
+        连接 GitHub / 授权仓库
+      </el-button>
+      <el-button v-if="canOperate" @click="goBindRepo">
         去绑定仓库
+      </el-button>
+      <el-button v-if="!canOperate" @click="loadRepos">
+        刷新
       </el-button>
     </el-empty>
 
@@ -516,7 +621,7 @@ onMounted(() => loadRepos())
       :status-map="mobileStatusMap"
       :fields="mobileCardFields"
       :actions="mobileCardActions"
-      :empty-text="view === 'issues' ? '暂无 Issue' : '暂无 PR'"
+      :empty-text="listEmptyText"
       @page-change="onPageChange"
       @retry="refreshList"
       @action="onCardAction"
@@ -530,7 +635,7 @@ onMounted(() => loadRepos())
         row-key="number"
         size="small"
         border
-        :empty-text="view === 'issues' ? '暂无 Issue' : '暂无 PR'"
+        :empty-text="listEmptyText"
         @row-click="openDetail"
       >
         <el-table-column label="编号" width="80">
@@ -736,6 +841,10 @@ onMounted(() => loadRepos())
 }
 .repo-meta-item {
   font-size: 12px;
+}
+/* 同步失败：展示后端 detail，避免只剩裸 502 */
+.sync-error {
+  margin-bottom: 0;
 }
 .refresh-btn {
   margin-left: auto;
