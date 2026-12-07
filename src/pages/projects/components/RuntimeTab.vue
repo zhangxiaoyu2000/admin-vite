@@ -15,6 +15,7 @@ import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
 import { checkPermission } from "@@/utils/permission"
 import { useUserStore } from "@/pinia/stores/user"
+import GitHubAuthCard from "./GitHubAuthCard.vue"
 
 /**
  * 项目详情 · 运行环境页签（#105）
@@ -24,6 +25,7 @@ import { useUserStore } from "@/pinia/stores/user"
  * - 生命周期：启动 / 暂停 / 销毁，均 ElMessageBox 二次确认后调 start/pause/destroy，成功后静默刷新
  * - 手动迁移：目标主机仅取「在线且非当前 host」，确认后调 migratePlatformBoxApi(box_id, { target_host_id })
  * - Agent 状态：GET /v1/platform/projects/{id}/agent-states，展示 role/state/issue/pr/message/updated_at
+ * - GitHub 授权：内嵌 GitHubAuthCard（安装授权 / 仓库绑定 / 授权失效提示），本页只负责挂载
  * - 权限：checkPermission(["admin", "cd:manage"]) 且当前用户为项目成员时才展示生命周期与迁移；
  *   成员列表加载中或失败时无法判断身份，按只读展示
  * - 容器部署 / CD 钩子 / 部署日志在详情页「部署（CD）」页签管理；本页不提供 SSH 终端
@@ -546,6 +548,11 @@ function goDeploy() {
         />
       </template>
       <el-empty v-else description="暂无运行状态" :image-size="90" />
+    </section>
+
+    <!-- GitHub 授权与仓库绑定（#146） -->
+    <section class="tab-section">
+      <GitHubAuthCard :project-id="projectId" />
     </section>
 
     <!-- 生命周期操作：仅成员且有项目管理权限时展示 -->
