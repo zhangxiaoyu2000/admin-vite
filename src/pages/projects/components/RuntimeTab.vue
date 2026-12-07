@@ -187,6 +187,10 @@ const memoryShort = computed(() => {
   if (!currentHost.value || !currentBox.value) {
     return false
   }
+  // 运行中的盒子已占用内存，available_memory_mb 是扣除它之后的剩余值，天然小于申请值，不能据此判定资源不足
+  if (currentBox.value.state === "running") {
+    return false
+  }
   return currentHost.value.available_memory_mb < currentBox.value.memory_mb
 })
 
