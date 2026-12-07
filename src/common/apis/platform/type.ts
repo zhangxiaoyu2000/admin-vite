@@ -177,6 +177,12 @@ export interface BoxItem {
   last_heartbeat_at: string
 }
 
+/** DELETE /v1/platform/boxes/{box_id} 出参（仅 destroyed 状态可删除） */
+export interface DeleteBoxResponseData {
+  /** 是否已删除 */
+  deleted: boolean
+}
+
 /** POST /v1/platform/boxes/{box_id}/migrate 入参 */
 export interface MigrateBoxRequestData {
   /** 目标主机 ID（可选，不传由平台调度） */
