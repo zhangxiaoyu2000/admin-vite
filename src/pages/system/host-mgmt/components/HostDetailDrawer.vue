@@ -1,9 +1,10 @@
 <script lang="ts" setup>
 import type { BoxBrief, HostDetailItem } from "@@/apis/platform/type"
-import { getPlatformHostApi } from "@@/apis/platform"
+import { deleteBoxApi, getPlatformHostApi } from "@@/apis/platform"
 import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
 import { barColor } from "@@/utils/format"
+import { checkPermission } from "@@/utils/permission"
 import { boxStateMap, formatGb, formatMb, hostStatusMap, percentOf } from "../utils"
 import BoxLogsDrawer from "./BoxLogsDrawer.vue"
 import BoxStatsDrawer from "./BoxStatsDrawer.vue"
@@ -13,6 +14,7 @@ import BoxStatsDrawer from "./BoxStatsDrawer.vue"
  * - 入口：主机管理列表行点击或「详情」按钮
  * - 接口：GET /v1/platform/hosts/{host_id}（主机完整指标 + 本机盒子 BoxBrief 列表）
  * - 盒子行可打开「日志」「资源」抽屉（分别调 /logs、/stats）
+ * - 已销毁（destroyed）的盒子可删除（权限 host:box_delete，二次确认后调 DELETE /v1/platform/boxes/{box_id}）
  * - 失败由拦截器统一弹错，本组件维护失败态并提供重试；对外暴露 reload 供排空后刷新
  */
 const props = defineProps<{
@@ -24,6 +26,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   "update:modelValue": [value: boolean]
+  /** 盒子删除成功（父页面据此刷新主机列表，如 box_count） */
+  "changed": []
 }>()
 
 const { isMobile } = useDevice()
@@ -88,6 +92,48 @@ function openBoxStats(box: BoxBrief) {
   activeBoxId.value = box.box_id
   statsVisible.value = true
 }
+
+// #region 删除已销毁的盒子
+/** 删除权限（host:box_delete）；无权限时不展示删除入口 */
+const canDeleteBox = computed(() => checkPermission(["host:box_delete"]))
+
+/** 正在删除的盒子 ID（同一时间只允许一个删除操作） */
+const deletingBoxId = ref<string | null>(null)
+
+/**
+ * 删除已销毁的盒子
+ * - 仅 destroyed 状态展示入口（模板侧限制），此处再做一次兜底判断
+ * - 二次确认提示不可恢复；409（非 destroyed）/ 403（无权限）由拦截器统一提示，不额外吞错
+ * - 成功后重拉主机详情，主机指标与盒子列表同步刷新
+ */
+async function deleteBox(box: BoxBrief) {
+  if (box.state !== "destroyed") {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确定删除盒子「${box.box_id}」？删除后记录不可恢复。`,
+      "删除盒子",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" }
+    )
+  } catch {
+    // 用户取消二次确认，不做任何请求
+    return
+  }
+  deletingBoxId.value = box.box_id
+  try {
+    await deleteBoxApi(box.box_id)
+    ElMessage.success("盒子已删除")
+    // 先重拉本抽屉的主机详情与盒子列表，再通知父页面刷新主机列表（盒子数）
+    await load()
+    emit("changed")
+  } catch {
+    // 拦截器已自动弹错（如 403 无权限、409 非 destroyed）；保留当前列表
+  } finally {
+    deletingBoxId.value = null
+  }
+}
+// #endregion
 
 // 供父组件在排空成功后刷新当前详情
 defineExpose({ reload: load })
@@ -200,13 +246,23 @@ defineExpose({ reload: load })
               {{ (row as BoxBrief).cpu_cores }} 核
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="130" fixed="right">
+          <el-table-column label="操作" width="170" fixed="right">
             <template #default="{ row }">
               <el-button size="small" link type="primary" @click="openBoxLogs(row as BoxBrief)">
                 日志
               </el-button>
               <el-button size="small" link type="warning" @click="openBoxStats(row as BoxBrief)">
                 资源
+              </el-button>
+              <el-button
+                v-if="canDeleteBox && (row as BoxBrief).state === 'destroyed'"
+                size="small"
+                link
+                type="danger"
+                :loading="deletingBoxId === (row as BoxBrief).box_id"
+                @click="deleteBox(row as BoxBrief)"
+              >
+                删除
               </el-button>
             </template>
           </el-table-column>
@@ -229,6 +285,16 @@ defineExpose({ reload: load })
               </el-button>
               <el-button class="box-card-btn" @click="openBoxStats(box)">
                 资源
+              </el-button>
+              <el-button
+                v-if="canDeleteBox && box.state === 'destroyed'"
+                class="box-card-btn"
+                type="danger"
+                plain
+                :loading="deletingBoxId === box.box_id"
+                @click="deleteBox(box)"
+              >
+                删除
               </el-button>
             </div>
           </div>

@@ -81,6 +81,14 @@ export function listPlatformBoxesApi() {
   })
 }
 
+/** 删除已销毁的盒子（仅 destroyed 可删，409 表示状态不允许） */
+export function deleteBoxApi(boxId: string) {
+  return request<Platform.DeleteBoxResponseData>({
+    url: `/v1/platform/boxes/${boxId}`,
+    method: "delete"
+  })
+}
+
 /** 迁移盒子（可指定目标主机，不传由平台调度） */
 export function migratePlatformBoxApi(boxId: string, data: Platform.MigrateBoxRequestData) {
   return request<Platform.MigrateBoxResponseData>({
