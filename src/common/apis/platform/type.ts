@@ -617,16 +617,20 @@ export interface SkillVersionItem {
 
 // #region Issue / PR 聚合
 
-/** 项目仓库条目（GET /v1/platform/projects/{project_id}/repos） */
+/** 项目仓库条目（GET /v1/platform/projects/{project_id}/repos、POST .../repos 出参） */
 export interface ProjectRepoItem {
   /** 平台仓库 ID */
   repo_id: number
-  /** 仓库全名（host/owner/name） */
+  /** 仓库业务键（repo_xxx，绑定 GitHub 仓库后生成） */
+  repo_key: string
+  /** 仓库全名（owner/repo） */
   full_name: string
   /** 默认分支 */
   default_branch: string
   /** 是否私有 */
   private: boolean
+  /** SSH clone URL（优先用于 Git 访问） */
+  clone_url: string
 }
 
 /** GET /v1/platform/projects/{project_id}/repos/{repo_id}/issues 查询参数 */
@@ -814,6 +818,96 @@ export interface ReleaseDetailItem extends ReleaseItem {
 
 // #region 平台设置
 
+/** GitHub App 设置（GET/PUT /v1/platform/github/app-settings；私钥与 Secret 只返回是否已配置） */
+export interface GithubAppSettingsItem {
+  /** GitHub App ID（未配置为 null） */
+  app_id: number | null
+  /** App 安装页 slug */
+  app_slug: string
+  /** 私钥是否已配置（私钥本身永不回显） */
+  private_key_configured: boolean
+  /** Webhook Secret 是否已配置（Secret 本身永不回显） */
+  webhook_secret_configured: boolean
+  /** 平台回调地址 */
+  callback_url: string
+}
+
+/** PUT /v1/platform/github/app-settings 入参（private_key/webhook_secret 为空或缺省表示不修改） */
+export interface UpdateGithubAppSettingsRequestData {
+  /** GitHub App ID（正整数） */
+  app_id: number
+  /** App 安装页 slug */
+  app_slug: string
+  /** PEM 私钥（只写不读，空=不修改） */
+  private_key?: string
+  /** Webhook Secret（只写不读，空=不修改） */
+  webhook_secret?: string
+}
+
+/** GET /v1/platform/github/install-url 出参（管理员从平台设置页生成安装授权链接） */
+export interface GithubInstallUrlResponseData {
+  /** GitHub App 安装页 URL */
+  url: string
+  /** 一次性 state（含 project_id 与 nonce） */
+  state: string
+}
+
+/** installation 授权范围内的仓库条目（GET /v1/platform/github/installations/{id}/repos） */
+export interface GithubRepoItem {
+  /** 仓库全名（owner/repo） */
+  full_name: string
+  /** 是否私有 */
+  private: boolean
+  /** 默认分支 */
+  default_branch: string
+  /** SSH clone URL */
+  clone_url: string
+}
+
+/** GET /v1/platform/github/installations/{installation_id}/repos 出参 */
+export interface GithubInstallationReposResponseData {
+  /** 授权仓库列表 */
+  repos: GithubRepoItem[]
+}
+
+/** POST /v1/platform/projects/{project_id}/repos 入参 */
+export interface BindProjectRepoRequestData {
+  /** 仓库全名（owner/repo） */
+  full_name: string
+  /** 默认分支（缺省为 main） */
+  default_branch?: string
+  /** 是否私有（缺省 false） */
+  private?: boolean
+  /** SSH clone URL（优先） */
+  clone_url?: string
+}
+
+/** POST /v1/platform/projects/{project_id}/repos/{repo_id}/sync 出参 */
+export interface SyncProjectRepoResponseData {
+  /** 平台仓库 ID */
+  repo_id: number
+  /** 仓库全名（owner/repo） */
+  full_name: string
+  /** 写入/更新的 issue 数 */
+  issues: number
+  /** 写入/更新的 PR 数 */
+  pulls: number
+}
+
+/** POST /v1/platform/projects/{project_id}/repos/{repo_id}/deploy-key 出参（仅公钥，私钥永不下发管理端） */
+export interface DeployKeyResponseData {
+  /** 平台仓库 ID */
+  repo_id: number
+  /** 仓库业务键（repo_xxx） */
+  repo_key: string
+  /** Deploy Key 引用（dk_xxx） */
+  deploy_key_ref: string
+  /** OpenSSH 公钥 */
+  public_key: string
+  /** 创建时间（RFC3339 UTC） */
+  created_at: string
+}
+
 /** GitHub App 安装条目（GET /v1/platform/github/installations） */
 export interface GithubInstallationItem {
   /** GitHub App installation ID */
@@ -824,6 +918,10 @@ export interface GithubInstallationItem {
   repos: string[]
   /** 安装状态 */
   status: GithubInstallationStatus
+  /** 创建时间（RFC3339 UTC） */
+  created_at?: string
+  /** 最近更新时间（RFC3339 UTC） */
+  updated_at?: string
 }
 
 /** POST /v1/platform/github/installations 入参（骨架：记录安装信息） */
