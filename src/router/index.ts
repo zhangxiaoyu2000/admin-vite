@@ -142,7 +142,7 @@ export const dynamicRoutes: RouteRecordRaw[] = [
     component: Layouts,
     name: "Projects",
     meta: {
-      title: "项目目录",
+      title: "项目管理",
       elIcon: "Folder",
       permissions: ["cd:manage"]
     },
@@ -152,8 +152,31 @@ export const dynamicRoutes: RouteRecordRaw[] = [
         component: () => import("@/pages/projects/index.vue"),
         name: "ProjectsIndex",
         meta: {
-          title: "项目目录",
+          title: "项目管理",
+          elIcon: "Folder",
           permissions: ["cd:manage"]
+        }
+      }
+    ]
+  },
+  {
+    path: "/skills",
+    component: Layouts,
+    name: "Skills",
+    meta: {
+      title: "技能市场",
+      elIcon: "Shop",
+      permissions: ["skills"]
+    },
+    children: [
+      {
+        path: "",
+        component: () => import("@/pages/skills/index.vue"),
+        name: "SkillsMarket",
+        meta: {
+          title: "技能市场",
+          elIcon: "Shop",
+          permissions: ["skills"]
         }
       }
     ]
@@ -203,8 +226,7 @@ export const dynamicRoutes: RouteRecordRaw[] = [
         name: "SystemHostMgmt",
         meta: {
           title: "主机管理",
-          permissions: ["hosts"],
-          elIcon: "Monitor"
+          permissions: ["hosts"]
         }
       }
     ]
@@ -212,19 +234,48 @@ export const dynamicRoutes: RouteRecordRaw[] = [
   {
     path: "/settings",
     component: Layouts,
+    redirect: "/settings/basic",
     name: "Settings",
     meta: {
       title: "系统设置",
       elIcon: "Tools",
+      alwaysShow: true,
       permissions: ["settings"]
     },
     children: [
       {
-        path: "",
-        component: () => import("@/pages/settings/index.vue"),
-        name: "SettingsIndex",
+        path: "basic",
+        component: () => import("@/pages/settings/basic/index.vue"),
+        name: "SettingsBasic",
         meta: {
-          title: "系统设置",
+          title: "基础设置",
+          permissions: ["settings"]
+        }
+      },
+      {
+        path: "ai-account",
+        component: () => import("@/pages/settings/ai-account/index.vue"),
+        name: "SettingsAiAccount",
+        meta: {
+          title: "AI 服务账户",
+          permissions: ["settings"]
+        }
+      },
+      {
+        path: "llm",
+        component: () => import("@/pages/settings/llm/index.vue"),
+        name: "SettingsLlm",
+        meta: {
+          title: "LLM 网关设置",
+          permissions: ["settings"]
+        }
+      },
+      {
+        path: "platform",
+        component: () => import("@/pages/settings/platform/index.vue"),
+        name: "SettingsPlatform",
+        meta: {
+          title: "平台设置",
           permissions: ["settings"]
         }
       }
