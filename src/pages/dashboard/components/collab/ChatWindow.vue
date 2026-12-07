@@ -18,6 +18,8 @@ import MarkdownContent from "./MarkdownContent.vue"
  *   只有 send 抛错才标记失败并允许重试/删除
  * - 失败态：历史加载失败可重试且不隐藏已收到消息；连接断开显示重连提示
  * - closed 会话只读：只看历史不可发送；关闭按钮对 open 会话展示，非创建者由后端 403 兜底
+ * - 成员只读（readonly prop）：隐藏输入框与发送按钮，标题栏显示只读标识并说明仅创建者可继续对话/关闭会话；
+ *   WS 错误帧 4002（无权限）同样进入只读态，4003 进入已关闭态，4004 保持「被顶替、不自动重连」
  * - 移动端（<992px）：整屏固定面板（顶部避让导航栏、底部避让 TabBar 与安全区），标题栏提供返回列表；
  *   软键盘弹起时按 visualViewport 抬升面板并滚到最新消息；输入区固定在面板底部
  */
@@ -25,6 +27,8 @@ import MarkdownContent from "./MarkdownContent.vue"
 const props = defineProps<{
   /** 当前会话（父组件只在选中后渲染本组件） */
   chat: AiChatItem
+  /** 成员只读（非创建者）：隐藏输入与发送按钮，仅可查看历史 */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -77,6 +81,8 @@ const peerOnline = ref(false)
 const waiting = ref(false)
 const typing = ref(false)
 const closing = ref(false)
+/** WS 4002（无权限）后进入只读态，禁止继续发送且不自动重连 */
+const noPermission = ref(false)
 
 const listRef = ref<HTMLElement | null>(null)
 
@@ -111,6 +117,8 @@ function questionOptions(message: AiChatMessageItem) {
 }
 
 const closed = computed(() => status.value === "closed")
+/** 只读态：父组件判定为成员只读，或 WS 返回 4002 无权限 */
+const readonlyMode = computed(() => props.readonly === true || noPermission.value)
 // #endregion
 
 // #region 滚动与输入
@@ -478,12 +486,13 @@ function handleContentFrame(frame: ChatFrame) {
   emitActivity()
 }
 
-/** 错误帧：4002 认证失败、4003 会话已关闭、4004 被新窗口顶替，均终止重连 */
+/** 错误帧：4002 无权限（进入只读态）、4003 会话已关闭、4004 被新窗口顶替，均终止重连 */
 function handleErrorFrame(frame: ChatFrame) {
   const code = Number(frame.code)
   if (code === 4002) {
     terminalError = true
-    connectError.value = frame.message || "连接认证失败，请重新登录后再试"
+    noPermission.value = true
+    connectError.value = frame.message || "无权限操作该会话，仅可查看历史记录"
   } else if (code === 4003) {
     terminalError = true
     connectError.value = frame.message || "会话已关闭"
@@ -524,7 +533,7 @@ function deliverPending(item: PendingMessage) {
 
 function send(content: string) {
   const text = content.trim()
-  if (!text || closed.value) return false
+  if (!text || closed.value || readonlyMode.value) return false
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     ElMessage.warning("聊天连接未建立，请等待重连后再发送")
     return false
@@ -546,7 +555,7 @@ function handleSend() {
 }
 
 function sendOption(message: AiChatMessageItem, option: string) {
-  if (closed.value) return
+  if (closed.value || readonlyMode.value) return
   if (send(option) && !answeredQuestions.value.includes(message.id)) {
     answeredQuestions.value.push(message.id)
   }
@@ -554,7 +563,7 @@ function sendOption(message: AiChatMessageItem, option: string) {
 
 /** 仅失败消息允许重试；成功发送过的不重复发，避免后端收到重复内容 */
 function retryPending(item: PendingMessage) {
-  if (item.status !== "failed") return
+  if (item.status !== "failed" || readonlyMode.value) return
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     ElMessage.warning("聊天连接未建立，请等待重连后再重试")
     return
@@ -570,7 +579,7 @@ function removePending(item: PendingMessage) {
 }
 
 async function handleClose() {
-  if (closed.value) return
+  if (closed.value || readonlyMode.value) return
   try {
     await ElMessageBox.confirm(
       "关闭后会话变为只读，AI 将退出该会话；继续需求需新建会话。确定关闭？",
@@ -616,6 +625,7 @@ function resetForChat() {
   peerOnline.value = false
   waiting.value = false
   connectError.value = ""
+  noPermission.value = false
   terminalError = false
   reconnectAttempts = 0
 }
@@ -681,23 +691,26 @@ onBeforeUnmount(() => {
             <span>会话列表</span>
           </button>
           <span class="title" :title="chat.title">{{ chat.title || `会话 #${chat.id}` }}</span>
-          <el-tag size="small" type="info" :title="chat.project">
-            {{ chat.project }}
+          <el-tag size="small" type="info" :title="chat.project_name || `项目 #${chat.project_id}`">
+            {{ chat.project_name || `项目 #${chat.project_id}` }}
           </el-tag>
           <el-tag size="small" :type="closed ? 'info' : 'success'">
             {{ closed ? "已关闭" : "进行中" }}
+          </el-tag>
+          <el-tag v-if="readonlyMode && !closed" size="small" type="warning" effect="plain" title="非会话创建者仅可查看历史记录">
+            只读
           </el-tag>
           <el-tag v-if="!closed" size="small" :type="peerOnline ? 'success' : 'warning'" effect="plain">
             {{ peerOnline ? "AI 在线" : "AI 未接入" }}
           </el-tag>
         </div>
         <el-button
-          v-if="!closed"
+          v-if="!closed && !readonlyMode"
           size="small"
           type="danger"
           plain
           :loading="closing"
-          title="仅会话创建者可关闭，非创建者操作会被后端拒绝"
+          title="仅会话创建者可关闭"
           @click="handleClose"
         >
           关闭会话
@@ -709,12 +722,15 @@ onBeforeUnmount(() => {
     <div v-if="closed" class="banner banner-info">
       会话已关闭，仅可查看历史记录；继续需求请新建会话。
     </div>
+    <div v-if="readonlyMode && !closed && !connectError" class="banner banner-info">
+      成员只读：仅会话创建者可继续对话与关闭会话，你仍可查看实时进度与历史消息。
+    </div>
     <div v-if="connectError" class="banner banner-error">
       {{ connectError }}
     </div>
     <div v-else-if="!closed && connection !== 'open'" class="banner banner-warning">
       <span>{{ connection === "connecting" ? "正在连接聊天服务…" : "聊天服务已断开，正在自动重连…" }}</span>
-      <el-button v-if="connection === 'closed' || connection === 'error'" size="small" text type="primary" @click="manualReconnect">
+      <el-button v-if="!noPermission && (connection === 'closed' || connection === 'error')" size="small" text type="primary" @click="manualReconnect">
         立即重连
       </el-button>
     </div>
@@ -743,7 +759,7 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
 
-      <el-empty v-if="!loading && !failed && !messages.length && !pending.length" :image-size="56" description="暂无消息，输入需求开始对话" />
+      <el-empty v-if="!loading && !failed && !messages.length && !pending.length" :image-size="56" :description="readonlyMode ? '暂无消息' : '暂无消息，输入需求开始对话'" />
 
       <div
         v-for="message in messages"
@@ -768,7 +784,7 @@ onBeforeUnmount(() => {
                 v-for="option in questionOptions(message)"
                 :key="option"
                 size="small"
-                :disabled="closed || answeredQuestions.includes(message.id)"
+                :disabled="closed || readonlyMode || answeredQuestions.includes(message.id)"
                 @click="sendOption(message, option)"
               >
                 {{ option }}
@@ -795,7 +811,7 @@ onBeforeUnmount(() => {
             <span v-else-if="item.status === 'sent'" class="sent-text">已发送，等待同步</span>
             <template v-else>
               <span class="failed-text">发送失败</span>
-              <el-button size="small" text type="primary" @click="retryPending(item)">
+              <el-button size="small" text type="primary" :disabled="readonlyMode" @click="retryPending(item)">
                 重试
               </el-button>
               <el-button size="small" text @click="removePending(item)">
@@ -817,7 +833,12 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="composer">
-      <template v-if="closed">
+      <template v-if="readonlyMode && !closed">
+        <div class="readonly-hint">
+          成员只读：仅会话创建者可继续发言。
+        </div>
+      </template>
+      <template v-else-if="closed">
         <el-input disabled placeholder="会话已关闭，无法继续发送" />
       </template>
       <template v-else>
@@ -1028,6 +1049,15 @@ onBeforeUnmount(() => {
     border-top: 1px solid var(--el-border-color-lighter);
     .el-textarea {
       flex: 1;
+    }
+    .readonly-hint {
+      flex: 1;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--el-text-color-secondary);
+      background: var(--el-fill-color-lighter);
+      border-radius: 6px;
     }
   }
 }

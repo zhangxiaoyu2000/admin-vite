@@ -1,4 +1,4 @@
-/** AI 协作（/v1/progress、/v1/ai-chats、/v1/ai/account）接口类型定义 */
+/** AI 协作（/v1/ai/projects、/v1/progress、/v1/ai-chats、/v1/ai/account）接口类型定义 */
 
 /** 进度事件所属 skill（契约枚举） */
 export type ProgressSkill = "frontend-pipeline" | "backend-pipeline" | "issue-split" | "pr-review"
@@ -8,6 +8,22 @@ export type ProgressStage = "requirement" | "develop" | "review" | "merge" | "do
 
 /** 进度事件状态（契约枚举） */
 export type ProgressStatus = "started" | "running" | "finished" | "failed"
+
+/** AI 项目列表条目（GET /v1/ai/projects；id 为唯一关联键，name 仅展示） */
+export interface AiProjectItem {
+  /** 项目 ID（对应 cd_projects.id） */
+  id: number
+  /** 项目名称（允许同名，需结合 folder_path 区分） */
+  name: string
+  /** 文件夹路径（如 "团队A/后端"） */
+  folder_path: string
+  /** 仓库地址（key:value） */
+  repo: Record<string, string>
+  /** 是否私有仓库 */
+  is_private: boolean
+  /** 项目类型：mono 单体 / distributed 分布式 */
+  project_type: string
+}
 
 /** 进度事件 detail（自由键值，常见键见契约，其余键由 skill 自定） */
 export interface ProgressDetail {
@@ -25,8 +41,8 @@ export interface ProgressDetail {
 
 /** POST /v1/progress 入参（AI 账户调用，前端不调用，仅类型完备） */
 export interface CreateProgressRequestData {
-  /** 项目名称（必填，与 project-cd 项目对应） */
-  project: string
+  /** 项目 ID（必填，对应 cd_projects.id） */
+  project_id: number
   /** 所属 skill（必填） */
   skill: ProgressSkill
   /** 当前阶段（必填） */
@@ -47,8 +63,8 @@ export interface CreateProgressResponseData {
 
 /** GET /v1/progress 入参（query 传参） */
 export interface ListProgressRequestData {
-  /** 项目名称（不传=全部项目） */
-  project?: string
+  /** 项目 ID（不传=全部项目） */
+  project_id?: number
   /** 单页条数（默认 50） */
   limit?: number
   /** 偏移量（默认 0） */
@@ -59,8 +75,10 @@ export interface ListProgressRequestData {
 export interface ProgressItem {
   /** 进度事件 ID */
   id: number
-  /** 项目名称 */
-  project: string
+  /** 项目 ID */
+  project_id: number
+  /** 项目名称（写入时快照，仅展示） */
+  project_name: string
   /** 所属 skill */
   skill: ProgressSkill
   /** 当前阶段 */
@@ -103,10 +121,12 @@ export interface ProgressRecentItem {
   created_at: string
 }
 
-/** GET /v1/progress/summary 出参条目（按项目聚合） */
+/** GET /v1/progress/summary 出参条目（按 project_id 聚合） */
 export interface ProgressSummaryItem {
-  /** 项目名称 */
-  project: string
+  /** 项目 ID */
+  project_id: number
+  /** 项目名称（写入时快照，仅展示） */
+  project_name: string
   /** 当前阶段 */
   current_stage: ProgressStage
   /** 最近事件时间 */
@@ -124,22 +144,44 @@ export type AiChatStatus = "open" | "closed"
 export interface AiChatItem {
   /** 会话 ID */
   id: number
-  /** 绑定的项目名称 */
-  project: string
+  /** 绑定的项目 ID */
+  project_id: number
+  /** 绑定的项目名称（仅展示） */
+  project_name: string
   /** 会话标题 */
   title: string
   /** 会话状态 */
   status: AiChatStatus
+  /** 创建者用户名（契约暂未定义；缺失时按可写兼容，后端升级后应返回） */
+  created_by?: string
+  /** 是否可写（契约暂未定义；false=成员只读，缺失时按可写兼容） */
+  can_write?: boolean
   /** 创建时间 */
   created_at: string
   /** 最近消息时间 */
   last_message_at: string
 }
 
+/** GET /v1/ai-chats/pending 出参条目（AI 账户专用，按 last_message_at 升序） */
+export interface AiChatPendingItem {
+  /** 会话 ID */
+  id: number
+  /** 绑定的项目 ID */
+  project_id: number
+  /** 绑定的项目名称（仅展示） */
+  project_name: string
+  /** 会话标题 */
+  title: string
+  /** AI 未处理的消息数 */
+  unread_count: number
+  /** 最近消息时间 */
+  last_message_at: string
+}
+
 /** POST /v1/ai-chats 入参 */
 export interface CreateAiChatRequestData {
-  /** 项目名称（必填，与 project-cd 项目对应） */
-  project: string
+  /** 项目 ID（必填，对应 cd_projects.id） */
+  project_id: number
   /** 会话标题（可选，不传由后端按首条消息摘要生成） */
   title?: string
 }
@@ -148,12 +190,18 @@ export interface CreateAiChatRequestData {
 export interface CreateAiChatResponseData {
   /** 会话 ID */
   id: number
-  /** 绑定的项目名称 */
-  project: string
+  /** 绑定的项目 ID */
+  project_id: number
+  /** 绑定的项目名称（仅展示） */
+  project_name: string
   /** 会话标题 */
   title: string
   /** 会话状态 */
   status: "open"
+  /** 创建者用户名（契约暂未定义；缺失时按可写兼容，后端升级后应返回） */
+  created_by?: string
+  /** 是否可写（契约暂未定义；false=成员只读，缺失时按可写兼容） */
+  can_write?: boolean
 }
 
 /** 会话消息发送方 */
