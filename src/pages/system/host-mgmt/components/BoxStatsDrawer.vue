@@ -35,6 +35,40 @@ const failed = ref(false)
 
 const stats = ref<BoxStatsItem | null>(null)
 
+/** 磁盘是否已知（旧后端无 disk_known 时按已采集兼容） */
+const diskKnown = computed(() => stats.value?.disk_known !== false)
+
+/** 已用磁盘 GiB（优先 disk_used_mb，兼容旧字段 disk_used_gb） */
+const diskUsedGb = computed(() => {
+  const item = stats.value
+  if (!item) {
+    return 0
+  }
+  if (typeof item.disk_used_mb === "number") {
+    return item.disk_used_mb / 1024
+  }
+  return Number(item.disk_used_gb) || 0
+})
+
+/** 磁盘展示：<1024MB 显示 MB，否则一位小数 GB；未采集显示「未采集」 */
+function formatDisk() {
+  const item = stats.value
+  if (!item || !diskKnown.value) {
+    return "未采集"
+  }
+  const limitText = `${formatGb(item.disk_limit_gb)}`
+  if (typeof item.disk_used_mb === "number" && item.disk_used_mb < 1024) {
+    return `${item.disk_used_mb} MB / ${limitText}`
+  }
+  return `${diskUsedGb.value.toFixed(1)} GB / ${limitText}`
+}
+
+/** CPU 展示：0 视为空闲，其余保留一位小数（P2-04） */
+function formatCpuPercent() {
+  const value = Number(stats.value?.cpu_percent) || 0
+  return value > 0 ? `${value.toFixed(1)}%` : "空闲"
+}
+
 async function load() {
   if (!props.boxId) {
     return
@@ -99,7 +133,7 @@ watch(visible, (open) => {
               :show-text="false"
               :color="barColor(percentOf(stats.cpu_percent, 100))"
             />
-            <span class="stat-value">{{ stats.cpu_percent.toFixed(1) }}%</span>
+            <span class="stat-value">{{ formatCpuPercent() }}</span>
           </div>
         </el-descriptions-item>
         <el-descriptions-item label="内存">
@@ -118,12 +152,12 @@ watch(visible, (open) => {
           <div class="stat-line">
             <el-progress
               class="stat-progress"
-              :percentage="percentOf(stats.disk_used_gb, stats.disk_limit_gb)"
+              :percentage="diskKnown ? percentOf(diskUsedGb, stats.disk_limit_gb) : 0"
               :stroke-width="8"
               :show-text="false"
-              :color="barColor(percentOf(stats.disk_used_gb, stats.disk_limit_gb))"
+              :color="barColor(percentOf(diskUsedGb, stats.disk_limit_gb))"
             />
-            <span class="stat-value">{{ formatGb(stats.disk_used_gb) }} / {{ formatGb(stats.disk_limit_gb) }}</span>
+            <span class="stat-value">{{ formatDisk() }}</span>
           </div>
         </el-descriptions-item>
         <el-descriptions-item label="网络接收">

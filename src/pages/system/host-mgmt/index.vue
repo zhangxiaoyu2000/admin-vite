@@ -435,10 +435,7 @@ onMounted(() => load())
           </el-button>
         </div>
         <div class="token-expire">
-          <div>过期时间：{{ formatDateTime(tokenData.expires_at) }}</div>
-          <div class="token-expire-raw">
-            expires_at：{{ tokenData.expires_at }}
-          </div>
+          <div>过期时间：{{ formatDateTime(tokenData.expires_at) }}（本地时区）</div>
         </div>
       </template>
 
@@ -609,11 +606,6 @@ onMounted(() => load())
   margin-top: 10px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
-}
-.token-expire-raw {
-  margin-top: 2px;
-  font-family: Consolas, Monaco, "Courier New", monospace;
-  overflow-wrap: anywhere;
 }
 
 // 全屏弹窗（移动端）：头尾固定，仅表单主体滚动

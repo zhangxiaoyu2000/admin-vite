@@ -5,7 +5,9 @@ import {
   approveProjectApplicationApi,
   listProjectApplicationsApi,
   listProjectMembersApi,
-  rejectProjectApplicationApi
+  rejectProjectApplicationApi,
+  removeProjectMemberApi,
+  updateProjectMemberRoleApi
 } from "@@/apis/platform"
 import { useDevice } from "@@/composables/useDevice"
 import { formatDateTime } from "@@/utils/datetime"
@@ -45,6 +47,9 @@ const STATUS_META: Record<ApplicationStatus, { text: string, type: "success" | "
 /** 批准时可授予的角色（owner/admin 不在此处发放） */
 const APPROVE_ROLE_OPTIONS: MemberRole[] = ["viewer", "developer", "reviewer"]
 
+/** 成员改角色可选范围（与契约 5.1.4 一致） */
+const MEMBER_ROLE_OPTIONS: MemberRole[] = ["owner", "admin", "developer", "reviewer", "viewer"]
+
 /** 申请列表筛选值：空字符串表示全部 */
 type StatusFilter = ApplicationStatus | ""
 
@@ -72,14 +77,23 @@ const myRole = computed<MemberRole | null>(() => {
   return members.value.find(item => item.username === userStore.username)?.role ?? null
 })
 
+/** 平台管理员：即使历史项目没有成员记录，也放行审批与成员管理 */
+const isPlatformAdmin = computed(() => userStore.roles.includes("admin"))
+
 /** 是否已是项目成员 */
 const isMember = computed(() => myRole.value !== null)
 
-/** 是否为项目 owner/admin（决定审批区可见性） */
-const isManager = computed(() => myRole.value === "owner" || myRole.value === "admin")
+/** 是否为项目 owner/admin，或平台管理员（决定审批区与成员操作可见性） */
+const isManager = computed(() => isPlatformAdmin.value || myRole.value === "owner" || myRole.value === "admin")
+
+/** 平台管理员不显示「申请加入」表单；普通非成员才显示 */
+const canApply = computed(() => !isPlatformAdmin.value && !isMember.value)
 
 /** 当前用户角色文案（模板展示用，非成员时为空串） */
 const myRoleText = computed(() => (myRole.value ? ROLE_META[myRole.value].text : ""))
+
+/** 当前用户身份文案（平台管理员优先，模板展示用） */
+const identityText = computed(() => (isPlatformAdmin.value ? "平台管理员" : myRoleText.value))
 
 /** 拉取成员列表；成功后按身份决定是否拉取申请列表（静默刷新失败保留旧数据） */
 async function loadMembers(silent = false) {
@@ -90,6 +104,7 @@ async function loadMembers(silent = false) {
   try {
     members.value = await listProjectMembersApi(props.projectId)
     membersFailed.value = false
+    syncEditRoles()
   } catch {
     // 拦截器已自动弹错；非静默失败清空成员并展示重试，静默刷新失败保留旧数据
     if (!silent) {
@@ -109,6 +124,67 @@ async function loadMembers(silent = false) {
 }
 
 // #endregion
+
+// #region 成员角色编辑与移除
+
+/** 每行待提交角色（默认当前角色） */
+const editRoles = ref<Record<number, MemberRole>>({})
+
+/** 正在处理的成员用户 ID（同一时间只允许一个成员写操作） */
+const memberProcessing = ref<number | null>(null)
+
+/** 拉取成员后同步每行角色选择，避免沿用旧项目/旧角色的草稿 */
+function syncEditRoles() {
+  const next: Record<number, MemberRole> = {}
+  for (const item of members.value) {
+    next[item.user_id] = editRoles.value[item.user_id] ?? item.role
+  }
+  editRoles.value = next
+}
+
+/** 保存成员角色（后端保护最后一个 owner，409 由拦截器提示中文） */
+async function saveMemberRole(member: ProjectMemberItem) {
+  const role = editRoles.value[member.user_id] ?? member.role
+  if (role === member.role) {
+    ElMessage.info("角色未变化")
+    return
+  }
+  memberProcessing.value = member.user_id
+  try {
+    await updateProjectMemberRoleApi(props.projectId, member.user_id, { role })
+    ElMessage.success(`已将 ${member.username} 的角色改为${ROLE_META[role].text}`)
+    await loadMembers(true)
+    syncEditRoles()
+  } catch {
+    // 拦截器已自动弹错（如 409 最后一个 owner 不能降级）
+  } finally {
+    memberProcessing.value = null
+  }
+}
+
+/** 移除成员：二次确认后调用删除接口，最后一个 owner 由后端 409 拒绝 */
+async function removeMember(member: ProjectMemberItem) {
+  try {
+    await ElMessageBox.confirm(
+      `确定将「${member.username}」移出项目？移除后该用户将无法访问项目数据。`,
+      "移除成员",
+      { type: "warning", confirmButtonText: "移除", cancelButtonText: "取消" }
+    )
+  } catch {
+    return
+  }
+  memberProcessing.value = member.user_id
+  try {
+    await removeProjectMemberApi(props.projectId, member.user_id)
+    ElMessage.success(`已移除成员 ${member.username}`)
+    await loadMembers(true)
+    syncEditRoles()
+  } catch {
+    // 拦截器已自动弹错（如 409 最后一个 owner 不能移除）
+  } finally {
+    memberProcessing.value = null
+  }
+}
 
 // #region 加入申请表单
 
@@ -244,6 +320,8 @@ watch(() => props.projectId, () => {
   statusFilter.value = "pending"
   appliedTip.value = false
   approveRoles.value = {}
+  editRoles.value = {}
+  memberProcessing.value = null
   loadMembers()
 })
 
@@ -287,6 +365,44 @@ onMounted(() => loadMembers())
               {{ formatDateTime(row.joined_at) }}
             </template>
           </el-table-column>
+          <el-table-column v-if="isManager" label="操作" width="250" fixed="right">
+            <template #default="{ row }">
+              <div class="member-ops">
+                <el-select
+                  :model-value="editRoles[(row as ProjectMemberItem).user_id]"
+                  size="small"
+                  class="member-role-select"
+                  :disabled="memberProcessing !== null"
+                  @update:model-value="value => editRoles[(row as ProjectMemberItem).user_id] = value as MemberRole"
+                >
+                  <el-option
+                    v-for="role in MEMBER_ROLE_OPTIONS"
+                    :key="role"
+                    :label="ROLE_META[role].text"
+                    :value="role"
+                  />
+                </el-select>
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="memberProcessing === (row as ProjectMemberItem).user_id"
+                  :disabled="memberProcessing !== null && memberProcessing !== (row as ProjectMemberItem).user_id"
+                  @click="saveMemberRole(row as ProjectMemberItem)"
+                >
+                  保存
+                </el-button>
+                <el-button
+                  size="small"
+                  type="danger"
+                  plain
+                  :disabled="memberProcessing !== null"
+                  @click="removeMember(row as ProjectMemberItem)"
+                >
+                  移除
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
         </el-table>
 
         <el-empty v-else-if="membersFailed" description="成员加载失败，请稍后重试">
@@ -322,6 +438,40 @@ onMounted(() => loadMembers())
               <span class="role-code">{{ item.role }}</span>
               <span>加入于 {{ formatDateTime(item.joined_at) }}</span>
             </div>
+            <div v-if="isManager" class="member-ops mobile">
+              <el-select
+                :model-value="editRoles[item.user_id]"
+                size="small"
+                class="member-role-select"
+                :disabled="memberProcessing !== null"
+                @update:model-value="value => editRoles[item.user_id] = value as MemberRole"
+              >
+                <el-option
+                  v-for="role in MEMBER_ROLE_OPTIONS"
+                  :key="role"
+                  :label="ROLE_META[role].text"
+                  :value="role"
+                />
+              </el-select>
+              <el-button
+                class="member-op-btn"
+                type="primary"
+                :loading="memberProcessing === item.user_id"
+                :disabled="memberProcessing !== null && memberProcessing !== item.user_id"
+                @click="saveMemberRole(item)"
+              >
+                保存
+              </el-button>
+              <el-button
+                class="member-op-btn"
+                type="danger"
+                plain
+                :disabled="memberProcessing !== null"
+                @click="removeMember(item)"
+              >
+                移除
+              </el-button>
+            </div>
           </div>
         </template>
       </template>
@@ -334,11 +484,19 @@ onMounted(() => loadMembers())
       </div>
 
       <el-alert
+        v-if="isPlatformAdmin"
+        type="success"
+        :closable="false"
+        show-icon
+        title="平台管理员：可管理本项目成员与审批加入申请。"
+        class="section-alert"
+      />
+      <el-alert
         v-if="isMember"
         type="info"
         :closable="false"
         show-icon
-        :title="`你已是项目成员（${myRoleText}），如需调整角色请联系 owner/admin。`"
+        :title="`你已是项目成员（${identityText}），如需调整角色请联系 owner/admin。`"
         class="section-alert"
       />
       <el-alert
@@ -350,7 +508,7 @@ onMounted(() => loadMembers())
         class="section-alert"
       />
 
-      <el-form :label-position="isMobile ? 'top' : 'right'" label-width="90px" class="apply-form">
+      <el-form v-if="canApply" :label-position="isMobile ? 'top' : 'right'" label-width="90px" class="apply-form">
         <el-form-item label="申请理由" required>
           <el-input
             v-model="applyReason"
@@ -580,6 +738,26 @@ onMounted(() => loadMembers())
 .role-select {
   width: 110px;
   margin-right: 8px;
+}
+.member-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.member-role-select {
+  width: 100px;
+}
+.member-ops.mobile {
+  margin-top: 10px;
+}
+.member-ops.mobile .member-role-select {
+  flex: 1;
+  width: auto;
+}
+.member-op-btn {
+  flex: 1;
+  min-height: 44px;
+  margin: 0;
 }
 .handled-text {
   color: var(--el-text-color-secondary);

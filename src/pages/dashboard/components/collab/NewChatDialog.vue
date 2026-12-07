@@ -105,14 +105,21 @@ async function handleSubmit() {
   }
   creating.value = true
   try {
-    const chat = await createAiChatApi({ project_id: projectId, title: form.title.trim() || undefined })
+    // 409 由页面自行处理（自动打开已有会话），避免拦截器重复提示
+    const chat = await createAiChatApi({ project_id: projectId, title: form.title.trim() || undefined }, { skipErrorMessage: true })
     emit("created", chat)
     visible.value = false
   } catch (error) {
-    // 拦截器已提示；409=该项目已有进行中的会话，自动进入已有会话而不是当作失败
-    if (!isConflictError(error)) return
+    // 409=该项目已有进行中的会话，自动进入已有会话而不是当作失败
+    if (!isConflictError(error)) {
+      ElMessage.error((error as Error).message || "创建会话失败")
+      return
+    }
     const existing = await findOpenChat(projectId)
-    if (!existing || existing.status !== "open") return
+    if (!existing || existing.status !== "open") {
+      ElMessage.warning((error as Error).message || "该项目已有进行中的会话，请到会话列表查看")
+      return
+    }
     const chat: CreateAiChatResponseData = {
       id: existing.id,
       project_id: existing.project_id,

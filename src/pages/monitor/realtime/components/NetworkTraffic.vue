@@ -70,7 +70,9 @@ function points(key: "rx" | "tx") {
         </div>
       </div>
     </div>
-    <div class="caption">最近 {{ samples.length }} 次采样 · 离开页面后重新积累</div>
+    <div class="caption">
+      最近 {{ samples.length }} 次采样 · 离开页面后重新积累
+    </div>
   </section>
 </template>
 
@@ -86,7 +88,8 @@ function points(key: "rx" | "tx") {
   justify-content: space-between;
   font-weight: 600;
 }
-.interface, .caption {
+.interface,
+.caption {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   font-weight: normal;
@@ -101,11 +104,21 @@ function points(key: "rx" | "tx") {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  strong { font-size: 20px; color: var(--el-text-color-primary); }
+  strong {
+    font-size: 20px;
+    color: var(--el-text-color-primary);
+  }
 }
-.download .label { color: var(--el-color-primary); }
-.upload .label { color: var(--el-color-success); }
-.plot { display: flex; gap: 8px; }
+.download .label {
+  color: var(--el-color-primary);
+}
+.upload .label {
+  color: var(--el-color-success);
+}
+.plot {
+  display: flex;
+  gap: 8px;
+}
 .y-axis {
   display: flex;
   flex-direction: column;
@@ -117,19 +130,43 @@ function points(key: "rx" | "tx") {
   color: var(--el-text-color-secondary);
   font-size: 11px;
 }
-.plot-body { flex: 1; min-width: 0; }
-.chart { display: block; width: 100%; height: 100px; }
+.plot-body {
+  flex: 1;
+  min-width: 0;
+}
+.chart {
+  display: block;
+  width: 100%;
+  height: 100px;
+}
 .x-axis {
   display: flex;
   justify-content: space-between;
   color: var(--el-text-color-secondary);
   font-size: 11px;
 }
-.grid { fill: none; stroke: var(--el-border-color-lighter); stroke-width: 0.3; vector-effect: non-scaling-stroke; }
-.line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.rx { stroke: var(--el-color-primary); }
-.tx { stroke: var(--el-color-success); }
-.caption { margin-top: 8px; text-align: right; }
+.grid {
+  fill: none;
+  stroke: var(--el-border-color-lighter);
+  stroke-width: 0.3;
+  vector-effect: non-scaling-stroke;
+}
+.line {
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.rx {
+  stroke: var(--el-color-primary);
+}
+.tx {
+  stroke: var(--el-color-success);
+}
+.caption {
+  margin-top: 8px;
+  text-align: right;
+}
 
 // 移动端（<992px）：收紧留白、缩窄纵轴，让趋势图完整落在单列卡片内
 @media (max-width: 991px) {

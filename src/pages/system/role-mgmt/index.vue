@@ -28,6 +28,11 @@ import PermissionGroupPicker from "./components/PermissionGroupPicker.vue"
 const loading = ref(false)
 const roleList = ref<Roles.RoleItem[]>([])
 
+/** admin 为内置角色：权限由代码通配，页面只读展示 */
+function isAdminRole(row: { name?: string }) {
+  return row.name === "admin"
+}
+
 /** 非静默加载失败标记：移动端由 MobileCardList 展示失败态与重试入口 */
 const failed = ref(false)
 
@@ -222,7 +227,13 @@ const mobileSubtitleKeys: string[] = ["description"]
 
 /** 附加字段：权限数为已绑定权限条目数（与桌面端标签数量一致） */
 const mobileFields: MobileCardField[] = [
-  { label: "权限数", getter: item => `${(item as unknown as Roles.RoleItem).permissions.length} 项` }
+  {
+    label: "权限数",
+    getter: (item) => {
+      const role = item as unknown as Roles.RoleItem
+      return isAdminRole(role) ? "全部（代码通配）" : `${role.permissions.length} 项`
+    }
+  }
 ]
 
 /** 卡片操作：编辑 / 删除直出（≤2），分配权限收进「更多」 */
@@ -252,7 +263,9 @@ function handleMobileAction(key: string, item: MobileCardItem) {
     return
   }
   if (key === "assign") {
-    openAssign(role)
+    if (!isAdminRole(role)) {
+      openAssign(role)
+    }
   }
 }
 // #endregion
@@ -265,6 +278,13 @@ onMounted(() => {
 
 <template>
   <div class="app-container">
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      class="admin-alert"
+      title="admin 为内置管理员：拥有全部权限（代码通配），权限列只读展示，新增权限点自动生效。"
+    />
     <!-- 桌面端：保持原有工具栏 + 表格与行内操作 -->
     <el-card v-if="!isMobile" shadow="never">
       <div class="toolbar">
@@ -283,11 +303,22 @@ onMounted(() => {
           <template #default="{ row }">
             <span v-if="row.description">{{ row.description }}</span>
             <span v-else class="cell-muted">—</span>
+            <el-tag v-if="isAdminRole(row)" size="small" type="warning" effect="plain" class="admin-tag">
+              内置管理员，全部权限（代码通配）
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="权限" min-width="220">
           <template #default="{ row }">
-            <template v-if="row.permissions.length">
+            <template v-if="isAdminRole(row)">
+              <el-tag size="small" type="success">
+                全部权限（代码通配）
+              </el-tag>
+              <div class="cell-muted admin-perm-hint">
+                只读展示：新增权限点自动生效，无需手动分配。
+              </div>
+            </template>
+            <template v-else-if="row.permissions.length">
               <el-tag v-for="perm in row.permissions" :key="perm" size="small" class="perm-tag">
                 {{ perm }}
               </el-tag>
@@ -301,7 +332,7 @@ onMounted(() => {
             <el-button link type="primary" @click="openEdit(row as Roles.RoleItem)">
               编辑
             </el-button>
-            <el-button link type="primary" @click="openAssign(row as Roles.RoleItem)">
+            <el-button link type="primary" :disabled="isAdminRole(row)" @click="openAssign(row as Roles.RoleItem)">
               分配权限
             </el-button>
             <el-button link type="danger" @click="handleDelete(row as Roles.RoleItem)">
@@ -445,6 +476,17 @@ onMounted(() => {
 <style lang="scss" scoped>
 .toolbar {
   margin-bottom: 12px;
+}
+.admin-alert {
+  margin-bottom: 12px;
+}
+.admin-tag {
+  margin-left: 8px;
+}
+.admin-perm-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 .perm-tag {
   margin-right: 6px;

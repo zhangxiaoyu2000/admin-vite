@@ -4,10 +4,11 @@ import { request } from "@/http/axios"
 // #region 主机
 
 /** 主机列表（含资源占用与盒子数） */
-export function listPlatformHostsApi() {
+export function listPlatformHostsApi(config?: { skipErrorMessage?: boolean }) {
   return request<Platform.HostItem[]>({
     url: "/v1/platform/hosts",
-    method: "get"
+    method: "get",
+    ...config
   })
 }
 
@@ -42,10 +43,11 @@ export function drainPlatformHostApi(hostId: string, data: Platform.DrainHostReq
 // #region 项目生命周期与盒子
 
 /** 项目运行态详情（状态、承载主机、盒子状态、仓库与角色） */
-export function getPlatformProjectApi(projectId: number) {
+export function getPlatformProjectApi(projectId: number, config?: { skipErrorMessage?: boolean }) {
   return request<Platform.PlatformProjectDetailItem>({
     url: `/v1/platform/projects/${projectId}`,
-    method: "get"
+    method: "get",
+    ...config
   })
 }
 
@@ -132,6 +134,23 @@ export function listProjectMembersApi(projectId: number) {
   return request<Platform.ProjectMemberItem[]>({
     url: `/v1/platform/projects/${projectId}/members`,
     method: "get"
+  })
+}
+
+/** 修改成员角色（最后一个 owner 不可降级，后端 409） */
+export function updateProjectMemberRoleApi(projectId: number, userId: number, data: Platform.UpdateProjectMemberRequestData) {
+  return request<Platform.UpdateProjectMemberResponseData>({
+    url: `/v1/platform/projects/${projectId}/members/${userId}`,
+    method: "patch",
+    data
+  })
+}
+
+/** 移除项目成员（最后一个 owner 不可移除，后端 409） */
+export function removeProjectMemberApi(projectId: number, userId: number) {
+  return request<void>({
+    url: `/v1/platform/projects/${projectId}/members/${userId}`,
+    method: "delete"
   })
 }
 
@@ -256,6 +275,36 @@ export function downloadSkillVersionApi(skillId: string, version: string) {
 
 // #endregion
 
+// #region 审计 / 事件中心
+
+/** 审计日志列表（分页 + 条件筛选，detail 已脱敏） */
+export function listAuditLogsApi(params?: Platform.ListAuditLogsRequestData) {
+  return request<Platform.AuditLogListResponseData>({
+    url: "/v1/platform/audit-logs",
+    method: "get",
+    params
+  })
+}
+
+/** 事件中心列表（可按类型/投递状态/项目筛选） */
+export function listPlatformEventsApi(params?: Platform.ListPlatformEventsRequestData) {
+  return request<Platform.PlatformEventListResponseData>({
+    url: "/v1/platform/events",
+    method: "get",
+    params
+  })
+}
+
+/** 事件投递明细（claim/ack 状态） */
+export function getPlatformEventDeliveriesApi(eventId: string) {
+  return request<Platform.EventDeliveriesResponseData>({
+    url: `/v1/platform/events/${eventId}/deliveries`,
+    method: "get"
+  })
+}
+
+// #endregion
+
 // #region Issue / PR 聚合
 
 /** 项目仓库列表 */
@@ -263,6 +312,22 @@ export function listProjectReposApi(projectId: number) {
   return request<Platform.ProjectRepoItem[]>({
     url: `/v1/platform/projects/${projectId}/repos`,
     method: "get"
+  })
+}
+
+/** 从项目仓库配置与 GitHub App 授权仓库重新同步（P0-03） */
+export function syncProjectReposApi(projectId: number) {
+  return request<{ synced?: number }>({
+    url: `/v1/platform/projects/${projectId}/repos/sync`,
+    method: "post"
+  })
+}
+
+/** 拉取指定仓库的 issues/pulls 快照（P0-03，需要 GitHub App 凭证） */
+export function syncRepoSnapshotsApi(projectId: number, repoId: number) {
+  return request<{ repo_id: number, full_name: string, issues: number, pulls: number }>({
+    url: `/v1/platform/projects/${projectId}/repos/${repoId}/sync`,
+    method: "post"
   })
 }
 

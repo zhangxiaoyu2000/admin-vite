@@ -1,13 +1,17 @@
 <script lang="ts" setup>
 import type * as Cd from "@@/apis/cd/type"
+import type { HostItem } from "@@/apis/platform/type"
 import type { FormInstance, FormItemRule, FormRules } from "element-plus"
 import { createProjectApi, serverTestApi, updateProjectApi } from "@@/apis/cd"
+import { listPlatformHostsApi } from "@@/apis/platform"
 import { useDevice } from "@@/composables/useDevice"
 
 /**
  * 创建/编辑项目弹窗
  * - 挂载于项目目录页（#39），由目录页传入所在文件夹 ID 与编辑时的项目数据；本组件不建路由
  * - 七组字段：名称、类型、技术栈（key:value）、代码仓库（key:value）、是否私有、私有仓库密钥、部署目标服务器
+ * - AI 平台字段：可见性、调度主机（自动/指定）、资源规格（默认 4GB/2 核/10GB）；
+ *   CD 部署开关关闭时隐藏 SSH 字段且 server 不提交，关闭开关也可创建 AI 项目（P1-02）
  * - 编辑模式复用同弹窗：出参敏感字段本就脱敏（如 ******），密码/密钥一律不回显，提交空值=不修改
  * - 移动端（<992px）：弹窗全屏、标签置顶；键值对输入组纵向排列，密钥/测试连接等字段全宽、按钮可点区域 ≥44px
  * - 提交成功后 emit("success")，由目录页负责刷新树
@@ -61,6 +65,18 @@ const form = reactive({
   repo: [{ key: "", value: "" }] as KvRow[],
   is_private: false,
   repo_secret: "",
+  /** 项目可见性（5.1.2 新增） */
+  visibility: "private" as Cd.ProjectVisibility,
+  /** 调度主机（空串=自动调度） */
+  host_id: "",
+  /** AI Box 资源规格（默认 4GB / 2 核 / 10GB） */
+  resource: {
+    memory_mb: 4096,
+    cpu_cores: 2,
+    disk_gb: 10
+  },
+  /** 是否启用 CD 部署（关闭时隐藏 SSH 字段且不提交 server） */
+  deploy_enabled: false,
   server: {
     ip: "",
     ssh_port: 22,
@@ -70,6 +86,36 @@ const form = reactive({
   }
 })
 
+/** 调度主机候选（自动调度 + 指定主机） */
+const hosts = ref<HostItem[]>([])
+
+const hostsLoading = ref(false)
+
+/** 可选调度主机：仅在线主机（离线主机不可被调度） */
+const onlineHosts = computed(() => hosts.value.filter(host => host.status === "online"))
+
+/** 拉取主机候选；失败时只保留「自动调度」，不阻断创建 */
+async function loadHosts() {
+  if (hostsLoading.value) {
+    return
+  }
+  hostsLoading.value = true
+  try {
+    hosts.value = await listPlatformHostsApi({ skipErrorMessage: true })
+  } catch {
+    hosts.value = []
+  } finally {
+    hostsLoading.value = false
+  }
+}
+
+/** 可见性选项 */
+const VISIBILITY_OPTIONS: { label: string, value: Cd.ProjectVisibility }[] = [
+  { label: "私有", value: "private" },
+  { label: "团队", value: "team" },
+  { label: "公开", value: "public" }
+]
+
 // 编辑时密钥是否必填：原私有仓库留空=不修改；原公开仓库转私有则必须补密钥
 const repoSecretRequired = computed(() => form.is_private && (!isEdit.value || !props.project?.is_private))
 
@@ -78,8 +124,11 @@ const IPV4_RE = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\
 // 域名整体不能是纯数字+点的组合（如 999.1.1.1），否则该形态会被误当域名绕过 IPv4 的每段范围校验
 const DOMAIN_RE = /^(?!\d+(\.\d+)*$)[\w-]+(\.[\w-]+)*$/
 
-/** IP 校验：创建模式必填，编辑模式留空=不修改；填写时须为 IPv4 或域名 */
+/** IP 校验：开启 CD 部署后创建模式必填，编辑模式留空=不修改；填写时须为 IPv4 或域名 */
 function validateIp(_rule: FormItemRule, value: string, callback: (error?: Error) => void) {
+  if (!form.deploy_enabled) {
+    return callback()
+  }
   const v = (value ?? "").trim()
   if (!v) {
     if (!isEdit.value) {
@@ -101,17 +150,17 @@ function validateSshPort(_rule: FormItemRule, value: number | null | undefined, 
   callback()
 }
 
-/** 账户校验：创建模式必填，编辑模式留空=不修改 */
+/** 账户校验：开启 CD 部署后创建模式必填，编辑模式留空=不修改 */
 function validateUsername(_rule: FormItemRule, value: string, callback: (error?: Error) => void) {
-  if (!value.trim() && !isEdit.value) {
+  if (form.deploy_enabled && !value.trim() && !isEdit.value) {
     return callback(new Error("请输入 SSH 账户"))
   }
   callback()
 }
 
-/** 密码校验：创建模式必填；编辑模式留空=不修改（出参脱敏，无法回显） */
+/** 密码校验：开启 CD 部署后创建模式必填；编辑模式留空=不修改（出参脱敏，无法回显） */
 function validatePassword(_rule: FormItemRule, value: string, callback: (error?: Error) => void) {
-  if (!value && !isEdit.value) {
+  if (form.deploy_enabled && !value && !isEdit.value) {
     return callback(new Error("请输入 SSH 密码"))
   }
   callback()
@@ -201,6 +250,12 @@ watch(visible, (open) => {
     return
   }
   testResult.value = null
+  form.visibility = "private"
+  form.host_id = ""
+  form.resource.memory_mb = 4096
+  form.resource.cpu_cores = 2
+  form.resource.disk_gb = 10
+  loadHosts()
   if (isEdit.value && props.project) {
     form.name = props.project.name
     form.project_type = props.project.project_type
@@ -208,11 +263,16 @@ watch(visible, (open) => {
     form.repo = toKvRows(props.project.repo)
     form.is_private = props.project.is_private
     form.repo_secret = ""
+    form.visibility = props.project.visibility ?? "private"
+    form.host_id = props.project.host_id ?? ""
+    const server = ("server" in props.project ? (props.project as Cd.ProjectDetailData).server : null) ?? null
+    // 已有 SSH 配置时默认打开 CD 部署开关，保持历史 CD 项目可编辑
+    form.deploy_enabled = !!server
     // 脱敏出参含 server 时可回显 IP/端口/账户（非敏感字段）；树条目无 server 时留空由用户补填，留空=不修改
-    if ("server" in props.project && props.project.server) {
-      form.server.ip = props.project.server.ip
-      form.server.ssh_port = props.project.server.ssh_port
-      form.server.username = props.project.server.username
+    if (server) {
+      form.server.ip = server.ip
+      form.server.ssh_port = server.ssh_port
+      form.server.username = server.username
     } else {
       form.server.ip = ""
       form.server.ssh_port = 22
@@ -227,6 +287,7 @@ watch(visible, (open) => {
     form.repo = blankKv()
     form.is_private = false
     form.repo_secret = ""
+    form.deploy_enabled = false
     form.server.ip = ""
     form.server.ssh_port = 22
     form.server.username = ""
@@ -238,6 +299,10 @@ watch(visible, (open) => {
 
 /** 测试连接：按当前填写的服务器信息调 serverTestApi；密码留空时无法测试 */
 async function handleTest() {
+  if (!form.deploy_enabled) {
+    ElMessage.warning("请先打开「启用 CD 部署」")
+    return
+  }
   const ip = form.server.ip.trim()
   const username = form.server.username.trim()
   if (!ip || !username || !form.server.password) {
@@ -293,11 +358,16 @@ async function handleSubmit() {
     return
   }
 
-  // server 入参：IP 与账户齐全才提交；密码/sudo 留空不提交（编辑模式=不修改，契约约定）
+  // server 入参：仅在启用 CD 部署时提交；IP 与账户齐全才提交，密码/sudo 留空不提交（编辑模式=不修改，契约约定）
   const ip = form.server.ip.trim()
   const username = form.server.username.trim()
-  const hasServerBase = ip !== "" && username !== ""
-  const hasSecretInput = form.server.password !== "" || form.server.sudo_password !== ""
+  const hasServerBase = form.deploy_enabled && ip !== "" && username !== ""
+  const hasSecretInput = form.deploy_enabled && (form.server.password !== "" || form.server.sudo_password !== "")
+  // 启用 CD 部署的创建模式必须填 IP/账户，避免空 server 触发部署链路
+  if (!isEdit.value && form.deploy_enabled && !hasServerBase) {
+    ElMessage.warning("启用 CD 部署时请填写服务器 IP 与账户")
+    return
+  }
   // 编辑模式只改密码而未填 IP/账户时，server 无法提交，密码变更会被静默忽略——此处显式拦截
   if (isEdit.value && hasSecretInput && !hasServerBase) {
     ElMessage.warning("修改服务器密码需同时填写 IP 与账户")
@@ -313,12 +383,28 @@ async function handleSubmit() {
       }
     : undefined
 
+  /** 资源规格：前端先做正整数校验，避免提交非法值 */
+  const memoryMb = Number(form.resource.memory_mb)
+  const cpuCores = Number(form.resource.cpu_cores)
+  const diskGb = Number(form.resource.disk_gb)
+  if (!Number.isFinite(memoryMb) || memoryMb < 512 || !Number.isFinite(cpuCores) || cpuCores < 1 || !Number.isFinite(diskGb) || diskGb < 1) {
+    ElMessage.warning("资源规格需大于 0：内存至少 512 MiB，CPU 与磁盘至少 1")
+    return
+  }
+
   const base = {
     name: form.name.trim(),
     project_type: form.project_type,
     tech_stack: techStack.record as Record<string, string>,
     repo: repo.record as Record<string, string>,
     is_private: form.is_private,
+    visibility: form.visibility,
+    host_id: form.host_id || null,
+    resource: {
+      memory_mb: memoryMb,
+      cpu_cores: cpuCores,
+      disk_gb: diskGb
+    },
     ...(form.repo_secret ? { repo_secret: form.repo_secret } : {})
   }
 
@@ -331,15 +417,10 @@ async function handleSubmit() {
       })
       ElMessage.success("编辑项目成功")
     } else {
-      // 创建模式规则已保证 IP/账户必填，server 必然存在
-      if (!server) {
-        ElMessage.warning("请填写服务器 IP 与账户")
-        return
-      }
       await createProjectApi({
         ...base,
         folder_id: props.folderId,
-        server
+        ...(server ? { server } : {})
       })
       ElMessage.success("创建项目成功")
     }
@@ -421,48 +502,91 @@ async function handleSubmit() {
           :placeholder="isEdit && props.project?.is_private ? '留空=不修改' : '私有仓库必填'"
         />
       </el-form-item>
-      <el-divider content-position="left">
-        部署目标服务器
-      </el-divider>
-      <el-form-item label="IP / 域名" prop="server.ip">
-        <el-input v-model="form.server.ip" placeholder="公网 IPv4，或与平台同局域网的 IP / 域名" />
-      </el-form-item>
-      <el-form-item label="SSH 端口" prop="server.ssh_port">
-        <el-input-number v-model="form.server.ssh_port" :min="1" :max="65535" step-strictly />
-      </el-form-item>
-      <el-form-item label="账户" prop="server.username">
-        <el-input v-model="form.server.username" placeholder="SSH 登录账户" />
-      </el-form-item>
-      <el-form-item label="密码" prop="server.password">
-        <el-input
-          v-model="form.server.password"
-          type="password"
-          show-password
-          :placeholder="isEdit ? '留空=不修改' : 'SSH 登录密码'"
-        />
-      </el-form-item>
-      <el-form-item label="sudo 密码">
-        <el-input
-          v-model="form.server.sudo_password"
-          type="password"
-          show-password
-          :placeholder="isEdit ? '选填，留空=不修改' : '选填，需要提权时使用'"
-        />
-      </el-form-item>
-      <el-form-item label="测试连接">
-        <div class="test-area">
-          <el-button :loading="testing" @click="handleTest">
-            测试连接
-          </el-button>
-          <el-alert
-            v-if="testResult"
-            class="test-result"
-            :type="testResult.ok ? 'success' : 'error'"
-            :title="testResult.message"
-            :closable="false"
-          />
+      <el-form-item label="项目可见性">
+        <el-radio-group v-model="form.visibility">
+          <el-radio v-for="option in VISIBILITY_OPTIONS" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </el-radio>
+        </el-radio-group>
+        <div class="field-hint">
+          可见性控制项目在平台内的展示范围；「私有仓库」只用于代码仓库访问。
         </div>
       </el-form-item>
+      <el-form-item label="调度主机">
+        <el-select v-model="form.host_id" class="full-width" clearable :loading="hostsLoading" placeholder="自动调度">
+          <el-option label="自动调度" value="" />
+          <el-option
+            v-for="host in onlineHosts"
+            :key="host.host_id"
+            :label="`${host.host_name}（可用内存 ${host.available_memory_mb} MiB）`"
+            :value="host.host_id"
+          />
+        </el-select>
+        <div class="field-hint">
+          不指定时由平台按可用资源自动选择在线主机。
+        </div>
+      </el-form-item>
+      <el-form-item label="资源规格">
+        <div class="resource-row">
+          <el-input-number v-model="form.resource.memory_mb" :min="512" :step="512" controls-position="right" />
+          <span class="unit">MiB 内存</span>
+          <el-input-number v-model="form.resource.cpu_cores" :min="1" :max="64" :step="1" step-strictly controls-position="right" />
+          <span class="unit">核 CPU</span>
+          <el-input-number v-model="form.resource.disk_gb" :min="1" :max="1024" :step="1" step-strictly controls-position="right" />
+          <span class="unit">GiB 磁盘</span>
+        </div>
+        <div class="field-hint">
+          默认 4GB 内存 / 2 核 / 10GB 磁盘。
+        </div>
+      </el-form-item>
+      <el-divider content-position="left">
+        CD 部署（可选）
+      </el-divider>
+      <el-form-item label="启用 CD 部署">
+        <el-switch v-model="form.deploy_enabled" />
+        <span class="field-hint inline">关闭时无需填写 SSH，项目创建后由平台自动调度 AI Box。</span>
+      </el-form-item>
+      <template v-if="form.deploy_enabled">
+        <el-form-item label="IP / 域名" prop="server.ip">
+          <el-input v-model="form.server.ip" placeholder="公网 IPv4，或与平台同局域网的 IP / 域名" />
+        </el-form-item>
+        <el-form-item label="SSH 端口" prop="server.ssh_port">
+          <el-input-number v-model="form.server.ssh_port" :min="1" :max="65535" step-strictly />
+        </el-form-item>
+        <el-form-item label="账户" prop="server.username">
+          <el-input v-model="form.server.username" placeholder="SSH 登录账户" />
+        </el-form-item>
+        <el-form-item label="密码" prop="server.password">
+          <el-input
+            v-model="form.server.password"
+            type="password"
+            show-password
+            :placeholder="isEdit ? '留空=不修改' : 'SSH 登录密码'"
+          />
+        </el-form-item>
+        <el-form-item label="sudo 密码">
+          <el-input
+            v-model="form.server.sudo_password"
+            type="password"
+            show-password
+            :placeholder="isEdit ? '选填，留空=不修改' : '选填，需要提权时使用'"
+          />
+        </el-form-item>
+        <el-form-item label="测试连接">
+          <div class="test-area">
+            <el-button :loading="testing" @click="handleTest">
+              测试连接
+            </el-button>
+            <el-alert
+              v-if="testResult"
+              class="test-result"
+              :type="testResult.ok ? 'success' : 'error'"
+              :title="testResult.message"
+              :closable="false"
+            />
+          </div>
+        </el-form-item>
+      </template>
     </el-form>
     <template #footer>
       <div class="dialog-footer">
@@ -492,6 +616,32 @@ async function handleSubmit() {
 }
 .test-area {
   width: 100%;
+}
+.full-width {
+  width: 100%;
+}
+.field-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+.field-hint.inline {
+  width: auto;
+  margin-top: 0;
+  margin-left: 12px;
+}
+.resource-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.resource-row .unit {
+  margin-right: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .test-result {
   margin-top: 8px;
@@ -544,6 +694,17 @@ async function handleSubmit() {
   }
   .el-input-number {
     width: 100%;
+  }
+  .resource-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .resource-row .unit {
+    margin-right: 0;
+  }
+  .field-hint.inline {
+    display: block;
+    margin-left: 0;
   }
   .test-area .el-button {
     width: 100%;

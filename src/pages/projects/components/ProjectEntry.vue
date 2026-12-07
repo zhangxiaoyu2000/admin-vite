@@ -50,6 +50,56 @@ const DEPLOY_META: Record<Cd.DeployStatus, { label: string, type: "info" | "warn
   failed: { label: "失败", type: "danger" }
 }
 
+/** 项目/盒子状态展示（P1-01：offline/failed 用红色） */
+type StatusTagType = "primary" | "success" | "info" | "warning" | "danger"
+
+const PROJECT_STATUS_META: Record<string, { label: string, type: StatusTagType }> = {
+  running: { label: "运行中", type: "success" },
+  provisioning: { label: "创建中", type: "warning" },
+  creating: { label: "创建中", type: "warning" },
+  paused: { label: "已暂停", type: "info" },
+  offline: { label: "AI Box 离线", type: "danger" },
+  failed: { label: "异常", type: "danger" },
+  destroying: { label: "销毁中", type: "warning" },
+  destroyed: { label: "已销毁", type: "info" }
+}
+
+const BOX_STATUS_META: Record<string, { label: string, type: StatusTagType }> = {
+  creating: { label: "创建中", type: "warning" },
+  starting: { label: "启动中", type: "warning" },
+  running: { label: "运行中", type: "success" },
+  paused: { label: "已暂停", type: "info" },
+  stopping: { label: "停止中", type: "warning" },
+  stopped: { label: "已停止", type: "info" },
+  migrating: { label: "迁移中", type: "warning" },
+  destroying: { label: "销毁中", type: "warning" },
+  destroyed: { label: "已销毁", type: "info" },
+  failed: { label: "异常", type: "danger" },
+  offline: { label: "离线", type: "danger" },
+  none: { label: "无盒子", type: "info" }
+}
+
+/** 项目状态（后端未返回 status 时返回 null，不展示假状态） */
+const projectStatusMeta = computed(() => {
+  const status = props.project.status
+  return status ? (PROJECT_STATUS_META[status] ?? { label: status, type: "info" as StatusTagType }) : null
+})
+
+/** AI Box 状态（与项目状态相同文案时不重复展示） */
+const boxStatusMeta = computed(() => {
+  const status = props.project.box_status
+  if (!status || status === props.project.status) {
+    return null
+  }
+  return BOX_STATUS_META[status] ?? { label: status, type: "info" as StatusTagType }
+})
+
+/** 可见性文案（旧后端不返回时为空） */
+const visibilityLabel = computed(() => {
+  const map: Record<string, string> = { private: "私有", team: "团队", public: "公开" }
+  return props.project.visibility ? map[props.project.visibility] ?? "" : ""
+})
+
 /** 最近部署状态（null=从未部署） */
 const deployMeta = computed(() => {
   const status = props.project.summary?.last_deploy_status
@@ -88,6 +138,12 @@ function onContextMenu(event: MouseEvent) {
     <div class="card-head">
       <span class="project-name" :title="props.project.name">{{ props.project.name }}</span>
       <div class="card-head-right">
+        <el-tag v-if="projectStatusMeta" size="small" :type="projectStatusMeta.type" effect="light">
+          {{ projectStatusMeta.label }}
+        </el-tag>
+        <el-tag v-if="boxStatusMeta" size="small" :type="boxStatusMeta.type" effect="plain" title="AI Box 状态">
+          Box {{ boxStatusMeta.label }}
+        </el-tag>
         <el-tag size="small" :type="typeTagType" effect="plain">
           {{ typeLabel }}
         </el-tag>
@@ -120,8 +176,9 @@ function onContextMenu(event: MouseEvent) {
     </div>
     <div class="card-meta">
       <el-tag v-if="props.project.is_private" size="small" type="warning" effect="light">
-        私有
+        私有仓库
       </el-tag>
+      <span v-if="visibilityLabel" class="meta-item">可见性 {{ visibilityLabel }}</span>
       <span class="meta-item">钩子 {{ hooksCount }}</span>
       <span v-if="deployMeta" class="meta-item">
         <el-tag size="small" :type="deployMeta.type" effect="light">
@@ -138,6 +195,15 @@ function onContextMenu(event: MouseEvent) {
     <el-tag size="small" :type="typeTagType" effect="plain">
       {{ typeLabel }}
     </el-tag>
+    <div class="row-status">
+      <el-tag v-if="projectStatusMeta" size="small" :type="projectStatusMeta.type" effect="light">
+        {{ projectStatusMeta.label }}
+      </el-tag>
+      <el-tag v-if="boxStatusMeta" size="small" :type="boxStatusMeta.type" effect="plain">
+        Box {{ boxStatusMeta.label }}
+      </el-tag>
+      <span v-if="!projectStatusMeta && !boxStatusMeta" class="row-muted">—</span>
+    </div>
     <div class="row-tech">
       <el-tag v-for="tech in visibleTech" :key="tech" size="small" type="info" effect="plain">
         {{ tech }}
@@ -273,7 +339,7 @@ function onContextMenu(event: MouseEvent) {
 }
 .project-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1.2fr) 74px minmax(140px, 1.6fr) 64px 64px minmax(140px, 1fr);
+  grid-template-columns: minmax(150px, 1.2fr) 74px minmax(120px, 1fr) minmax(140px, 1.6fr) 64px 64px minmax(140px, 1fr);
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
@@ -286,6 +352,12 @@ function onContextMenu(event: MouseEvent) {
     border-color: var(--el-color-primary-light-5);
     background-color: var(--el-fill-color-extra-light);
   }
+}
+.row-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
 }
 .row-tech {
   display: flex;
@@ -306,7 +378,15 @@ function onContextMenu(event: MouseEvent) {
   color: var(--el-text-color-secondary);
 }
 .project-row.with-actions {
-  grid-template-columns: minmax(130px, 1.2fr) 64px minmax(120px, 1.6fr) 56px 56px minmax(130px, 1fr) 36px;
+  grid-template-columns:
+    minmax(130px, 1.2fr)
+    64px
+    minmax(110px, 1fr)
+    minmax(120px, 1.6fr)
+    56px
+    56px
+    minmax(130px, 1fr)
+    36px;
 }
 
 // 移动端（<992px）：列表行改为纵向单列，触屏无右键用右上角更多操作
