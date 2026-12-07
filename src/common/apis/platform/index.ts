@@ -399,6 +399,32 @@ export function getPlatformReleaseApi(releaseId: number) {
 
 // #region 平台设置
 
+/** GitHub App 设置（私钥与 Secret 只返回是否已配置，不回显明文） */
+export function getGithubAppSettingsApi() {
+  return request<Platform.GithubAppSettingsItem>({
+    url: "/v1/platform/github/app-settings",
+    method: "get"
+  })
+}
+
+/** 更新 GitHub App 设置（private_key/webhook_secret 为空或缺省表示不修改） */
+export function updateGithubAppSettingsApi(data: Platform.UpdateGithubAppSettingsRequestData) {
+  return request<Platform.GithubAppSettingsItem>({
+    url: "/v1/platform/github/app-settings",
+    method: "put",
+    data
+  })
+}
+
+/** 生成 GitHub App 安装授权链接（project_id 可选，从项目页发起时携带） */
+export function getGithubInstallUrlApi(projectId?: number) {
+  return request<Platform.GithubInstallUrlResponseData>({
+    url: "/v1/platform/github/install-url",
+    method: "get",
+    params: projectId === undefined ? undefined : { project_id: projectId }
+  })
+}
+
 /** GitHub App 安装列表（骨架） */
 export function listGithubInstallationsApi() {
   return request<Platform.GithubInstallationItem[]>({
@@ -413,6 +439,39 @@ export function createGithubInstallationApi(data: Platform.CreateGithubInstallat
     url: "/v1/platform/github/installations",
     method: "post",
     data
+  })
+}
+
+/** 指定 installation 授权范围内的仓库列表 */
+export function listGithubInstallationReposApi(installationId: number) {
+  return request<Platform.GithubInstallationReposResponseData>({
+    url: `/v1/platform/github/installations/${installationId}/repos`,
+    method: "get"
+  })
+}
+
+/** 绑定 GitHub 仓库到项目（仓库须在 installation 授权范围内） */
+export function bindProjectRepoApi(projectId: number, data: Platform.BindProjectRepoRequestData) {
+  return request<Platform.ProjectRepoItem>({
+    url: `/v1/platform/projects/${projectId}/repos`,
+    method: "post",
+    data
+  })
+}
+
+/** 拉取指定项目仓库的 issues/pulls 快照（需要 GitHub App 凭证） */
+export function syncProjectRepoApi(projectId: number, repoId: number) {
+  return request<Platform.SyncProjectRepoResponseData>({
+    url: `/v1/platform/projects/${projectId}/repos/${repoId}/sync`,
+    method: "post"
+  })
+}
+
+/** 为项目仓库生成 deploy key 并在 GitHub 登记公钥（私钥不返回管理端） */
+export function createRepoDeployKeyApi(projectId: number, repoId: number) {
+  return request<Platform.DeployKeyResponseData>({
+    url: `/v1/platform/projects/${projectId}/repos/${repoId}/deploy-key`,
+    method: "post"
   })
 }
 
